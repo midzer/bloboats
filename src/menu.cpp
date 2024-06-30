@@ -917,8 +917,8 @@ void menu::simulate(Uint32 level, char *replay) {
 				exit(1);
 			}
 
-			ghostfile=false;
-			ghost=false;
+			ghostfile=0;
+			ghost=0;
 		} else {
 			Uint32 ghostlevel = 0;
 			compat::FromFile_Int(ghostfile, &ghostlevel); // read level number from ghost file
@@ -1567,7 +1567,7 @@ void menu::resolution() {
 	// Get resolutions
 	vector<Resolution> resolutions;
 	SDL_Rect** modes = SDL_ListModes(NULL, SDL_FULLSCREEN|SDL_HWSURFACE|SDL_OPENGL);
-	if(modes > 0) {
+	if(modes != 0) {
 		Uint32 bpp = SDL_GetVideoInfo()->vfmt->BitsPerPixel;
 		for(int i=0; modes[i] && i < 10; ++i) {
 			Resolution resolution;
