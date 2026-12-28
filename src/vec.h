@@ -22,41 +22,37 @@
 
 #include <math.h>
 
+// Replays only store keys, so the order of the calculations here must not change.
+
 class vec {
 public:
-	vec();
-	vec(double x, double y);
-	vec(const vec &b);
-	double abscross(vec &b);
-	double cross(vec &b);
-	double dot(vec &b);
-	double abs();
-	double abs2();
+	vec():x(0),y(0) {}
+	vec(double x, double y):x(x),y(y) {}
 
-	void display();
+	double abscross(const vec &b) const { return fabs(x*b.y-y*b.x); }
+	double cross(const vec &b) const { return x*b.y-y*b.x; }
+	double dot(const vec &b) const { return x*b.x+y*b.y; }
+	double abs() const { return sqrt(x*x+y*y); }
+	double abs2() const { return x*x+y*y; }
 
-	void rotate(double cosx, double sinx);
+	void rotate(double cosx, double sinx) {
+		double nx = x*cosx - y*sinx;
+		y = x*sinx + y*cosx;
+		x = nx;
+	}
 
-	vec &operator=(const vec& b);
+	vec operator+(const vec &b) const { return vec(x+b.x, y+b.y); }
+	vec operator-(const vec &b) const { return vec(x-b.x, y-b.y); }
+	vec operator*(double b) const { return vec(x*b, y*b); }
+	// dividing by zero leaves the vector as it is
+	vec operator/(double b) const { return b==0 ? *this : vec(x/b, y/b); }
 
-	vec operator+(const vec& b);
-	vec &operator+=(const vec& b);
-
-	vec operator-(const vec& b);
-	vec &operator-=(const vec& b);
-
-	vec operator*(double b);
-	vec &operator*=(double b);
-
-	vec operator/(double b);
-	vec &operator/=(double b);
+	vec &operator+=(const vec &b) { x+=b.x; y+=b.y; return *this; }
+	vec &operator-=(const vec &b) { x-=b.x; y-=b.y; return *this; }
+	vec &operator*=(double b) { x*=b; y*=b; return *this; }
+	vec &operator/=(double b) { if (b!=0) { x/=b; y/=b; } return *this; }
 
 	double x, y;
-
-private:
-
-
 };
-
 
 #endif

@@ -51,10 +51,10 @@ int hirvio_w[15][3]={
 {39,37,38},{39,38,1},{39,1,0},{2,5,8},{8,11,14},
 {14,17,20},{20,23,26},{26,29,32},{1,2,32},{1,0,32} };
 
-hirvio::hirvio(double cx, double cy, double angle, double scale, char *tex) : model(1500),
+hirvio::hirvio(double cx, double cy, double angle, double scale, const char *tex) : model(1500),
 a_bend(0), a_stretch(0), a_strive(0), striven(false) { // hardness
 	if (!loadmodel( "models/hirvio.mdl" , cx, cy, angle, scale, hardness, -40.0) ) {
-		fprintf (stderr, "Couldn't interpret \"%s\"! Critical!\n", Path->data("models/hirvio.mdl") );
+		fprintf (stderr, "Couldn't interpret \"%s\"! Critical!\n", Path->data("models/hirvio.mdl").c_str() );
 		exit(1);
 	}
 
@@ -64,10 +64,10 @@ a_bend(0), a_stretch(0), a_strive(0), striven(false) { // hardness
 	maxhardness=800;
 
 	t = new model_tex[39];
-	texID = Graphics.maketexture( Path->data(tex) );
+	texID = Graphics.texture( Path->data(tex) );
 
 	for (int i=0; i<39; i++) {
-		t[i] = model_tex(texID, hirvio_tc[hirvio_tx[i][0]]/512.0, hirvio_tc[hirvio_tx[i][1]]/512.0,
+		t[i] = model_tex(hirvio_tc[hirvio_tx[i][0]]/512.0, hirvio_tc[hirvio_tx[i][1]]/512.0,
 					hirvio_tc[hirvio_tx[i][2]]/512.0, &p[hirvio_tx[i][0]], &p[hirvio_tx[i][1]], &p[hirvio_tx[i][2]] );
 	}
 
@@ -86,10 +86,6 @@ a_bend(0), a_stretch(0), a_strive(0), striven(false) { // hardness
 
 	radius = 5.0;
 
-}
-
-hirvio::~hirvio() {
-	Graphics.deletetexture(texID);
 }
 
 void hirvio::bendleft(double dt) {
@@ -257,10 +253,6 @@ void hirvio::changehardness_mouse(int dy) {
 	if (hardness_p>maxhardness) hardness_p=maxhardness;
 }
 
-double hirvio::gethardness() {
-//	return hardness+a_strive*10000;
-}
-
 float hirvio::getdamage() {
 	float dam = 0;
 /*	for (int i=0; i<numparticles; i++) {
@@ -296,14 +288,23 @@ float hirvio::getwaterdamage() {
 }
 
 void hirvio::updatewalls() {
+	wallsold=true;
+}
+
+void hirvio::buildwalls() {
 	for (int i=0; i<15; i++) {
-		walls[i] = wall( 0, p[hirvio_w[i][0]].p, p[hirvio_w[i][1]].p, p[hirvio_w[i][2]].p );
+		walls[i] = wall( p[hirvio_w[i][0]].p, p[hirvio_w[i][1]].p, p[hirvio_w[i][2]].p );
 	}
 }
 
 
 bool hirvio::checkwalls(vec mp) {
 	// checks if mp is inside at least one of the walls
+
+	if (wallsold) {
+		buildwalls();
+		wallsold=false;
+	}
 
 	for (int i=0; i<15; i++) {
 

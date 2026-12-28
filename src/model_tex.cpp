@@ -18,18 +18,18 @@
 */
 
 #include "model_tex.h"
+#include "graphics.h"
 
-extern window Window;
 extern graphics Graphics;
 
 model_tex::model_tex():
-	texID(0),t1(),t2(),t3(),p1(0),p2(0),p3(0)
+	t1(),t2(),t3(),p1(0),p2(0),p3(0)
 {
 
 }
 
-model_tex::model_tex(GLuint texID, vec t1, vec t2, vec t3, particle *p1, particle *p2, particle *p3):
-	texID(texID),t1(t1),t2(t2),t3(t3),p1(p1),p2(p2),p3(p3) {
+model_tex::model_tex(vec t1, vec t2, vec t3, particle *p1, particle *p2, particle *p3):
+	t1(t1),t2(t2),t3(t3),p1(p1),p2(p2),p3(p3) {
 }
 
 void model_tex::display() {
@@ -38,14 +38,6 @@ void model_tex::display() {
 		Graphics.projectx(p2->p.x), Graphics.projecty(p2->p.y),
 		Graphics.projectx(p3->p.x), Graphics.projecty(p3->p.y),
 		t1.x, t1.y, t2.x, t2.y, t3.x, t3.y);
-}
-
-void model_tex::display_solid() {
-	Graphics.DrawSolid(
-		Graphics.projectx(p1->p.x), Graphics.projecty(p1->p.y),
-		Graphics.projectx(p2->p.x), Graphics.projecty(p2->p.y),
-		Graphics.projectx(p3->p.x), Graphics.projecty(p3->p.y)
-	);
 }
 
 void model_tex::display_lines() {

@@ -20,57 +20,48 @@
 #ifndef _KEYBOARD_H_
 #define _KEYBOARD_H_
 
-#include <stdlib.h>
+#include <string>
+#include <vector>
+
 #include "SDL.h"
 
-#include "window.h"
-#include "graphics.h"
-
-static const char* keynames[SDLK_LAST];
-
-extern window Window;
-extern graphics Graphics;
-
-#define REPEATDELAY1 55
-#define REPEATDELAY2 9
+// A key repeats after being held this long, then in this interval (ms).
+#define REPEATDELAY 550
+#define REPEATINTERVAL 90
 
 class keyboard
 {
 	public:
-		keyboard();
-		~keyboard();
+		// Events come in at any time; what they mean for the game only changes
+		// with Tick(), which comes before every step of the game or of a menu.
+		void Event(SDL_Keycode key, bool down);
+		void Text(const char *utf8);
+		void Tick(int ms);
 
-		void GotQuit();
+		void Forget(); // no key counts as newly pressed, until pressed again
+		void ReleaseAll();
 
-		bool Hold(Uint16 key);
+		bool Hold(SDL_Keycode key) const; // even if it was only for a moment
+		int Pressed(SDL_Keycode key) const; // 1: just pressed, 2: repeating
+		SDL_Keycode AnyPressed() const; // 0: none
 
-		void HandleInterrupts();
-		bool KeyPressed();
-		void WaitForKeyPress();
+		const std::string &Typed() const { return typed; } // in this step, in capitals
 
-		void ResetReleased();
-		void ResetDouble();
-		void ResetAll();
-
-		int GetAscii();
-
-		void ResetEvents();
-
-		char Released(Uint16 key);
-		int Pressed(Uint16 key);
-		bool Double(Uint16 key);
-
-		char *getkeyname(Uint16 key);
-		void setkeynames();
- 
+		std::string getkeyname(SDL_Keycode key) const;
 
 	private:
-		SDL_Event Event;
-		Uint8 *keys;
+		struct state {
+			SDL_Keycode key;
+			bool down; // now
+			bool hit; // pressed since the last Tick
+			int now; // for Pressed
+			int left; // ms until it repeats
+		};
 
-		char keydown[SDLK_LAST];
-		char keydouble[SDLK_LAST];
+		const state *find(SDL_Keycode key) const;
 
+		std::vector<state> keys; // all that are not entirely idle
+		std::string typed, nexttyped;
 };
 
 #endif

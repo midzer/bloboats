@@ -17,36 +17,38 @@
     51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
 */
 
-#ifndef _PLAYER_H_
-#define _PLAYER_H_
+#ifndef _RECORDING_H_
+#define _RECORDING_H_
 
-#include <string.h>
 #include <stdio.h>
-#include <stdlib.h>
+#include <stddef.h>
+#include <string>
+#include <vector>
 
-#define NICK_MAXLEN 10
-#define MAXLEVELS 30
+#include "SDL_stdinc.h"
 
-#include "SDL.h"
+// The keys held in every step of a race. In a file, each run of equal steps
+// takes two bytes: six bits for the keys, ten for the duration (less one).
 
-class player {
+#define RECORDVERSION 4
+
+class recording {
 public:
-	player();
-	~player();
+	void add(Uint8 controls);
+	bool get(Uint8 *controls); // false at the end
+	void rewind();
+	bool empty() const { return runs.empty(); }
 
+	bool save(const char *path) const;
+	bool load(const char *path);
 
+	Uint32 level = 0;
+	std::string name; // of the player
 
-	bool setnick(char *name);
-
-	char *name;
-	double times[MAXLEVELS][10];
-
-	bool inuse;
-
-	Uint32 tuxfound;
+private:
+	std::vector<Uint16> runs;
+	size_t pos = 0;
+	int used = 0;
 };
 
-
-
 #endif
-

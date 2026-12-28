@@ -19,138 +19,75 @@
 
 #include "font.h"
 
-#include "window.h"
+#include <string.h>
+
 #include "graphics.h"
-#include "compat.h"
 #include "path.h"
 
 extern graphics Graphics;
 extern path *Path;
 
-#include "compiling_settings.h"
+static const int big_num = sizeof(big_ch)-1;
 
-font::font() {
-	type=-1;
-}
-
-font::~font() {
-//	fprintf (stderr, "font (%d): %d\n", type, fontpic);
-}
+// the number of each character's picture, or -1
+static struct picturetable {
+	signed char of[256];
+	picturetable() {
+		memset(of, -1, sizeof(of));
+		for (int i=0; i<big_num; i++) of[(unsigned char)big_ch[i]] = i;
+	}
+} pictures;
 
 void font::Initialize(int fonttype) {
-	int i=0;
-
-#if DEBUG == 1
-	fprintf (stderr, "Inititializing font as: %d\n", fonttype);
-#endif
-
-	switch (fonttype) {
-		case FONT_BIG:
-			texID = Graphics.maketexture( Path->data("fonts/font.png") );
-		break;
-		case FONT_BL:
-			texID = Graphics.maketexture( Path->data("fonts/font2.png") );
-		break;
-
-		default:
-			fprintf (stderr, "No such font in font::Initialize()!\n");
-			exit(0);
-		break;
-	}
-
-	type=fonttype;
+	texID = Graphics.texture( Path->data(fonttype == FONT_BL ? "fonts/font2.png" : "fonts/font.png") );
 }
 
-void font::Deinitialize(int fonttype) {
-	Graphics.deletetexture(texID);
+bool font::has(char ch) {
+	return pictures.of[(unsigned char)ch] >= 0;
 }
 
-void font::WriteString(char *str, float cx, float cy, float size) {
-
+void font::Begin() {
 	glBindTexture(GL_TEXTURE_2D, texID);
-
-	float x = cx;
-	float y = cy;
-
-	glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);
-
-	glBegin(GL_QUADS);
-
-	for (int i=0; i<strlen(str); i++) {
-//		if (str[i]==' ') cx+=spacewidth;
-//		else {
-			for (int j=0; j<big_num; j++) {
-				if (str[i]==big_ch[j]) {
-					int tx = j%8;
-					int ty = j/8;
-
-					glTexCoord2f(tx/8.0, ty/8.0);
-					glVertex2f(x, y);
-
-					glTexCoord2f(tx/8.0+1.0/8.0, ty/8.0);
-					glVertex2f(x+size, y);
-
-					glTexCoord2f(tx/8.0+1.0/8.0, ty/8.0+1.0/8.0);
-					glVertex2f(x+size, y+size);
-
-					glTexCoord2f(tx/8.0, ty/8.0+1.0/8.0);
-					glVertex2f(x, y+size);
-
-					break;
-				}
-			}
-//		}
-		x+=size;
-	}
-
-	glEnd();
-
-}
-
-void font::WriteChar(char chr, float cx, float cy, float size) {
-	glBindTexture(GL_TEXTURE_2D, texID);
-
-	if (chr >= 'a' && chr <= 'z') chr += 'A'-'a';
-
-	float x = cx;
-	float y = cy;
-
-	if (chr == '_' || chr == ' ') return;
-
-
 	glEnable(GL_BLEND);
 	glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-
 	glBegin(GL_QUADS);
+}
 
-	bool found=false;
-	int j=0;
+void font::End() {
+	glEnd();
+}
 
-	for (j=0; j<big_num; j++) {
-		if (chr==big_ch[j]) {
-			found=true;
-			break;
-		}
-	}
-	if (!found) j = big_num-1;
+void font::quad(int picture, float x, float y, float size) {
+	float tx = (picture%8)/8.0f;
+	float ty = (picture/8)/8.0f;
+	const float ts = 1/8.0f;
 
-	int tx = j%8;
-	int ty = j/8;
-
-	glTexCoord2f(tx/8.0, ty/8.0);
+	glTexCoord2f(tx, ty);
 	glVertex2f(x, y);
 
-	glTexCoord2f(tx/8.0+1.0/8.0, ty/8.0);
+	glTexCoord2f(tx+ts, ty);
 	glVertex2f(x+size, y);
 
-	glTexCoord2f(tx/8.0+1.0/8.0, ty/8.0+1.0/8.0);
+	glTexCoord2f(tx+ts, ty+ts);
 	glVertex2f(x+size, y+size);
 
-	glTexCoord2f(tx/8.0, ty/8.0+1.0/8.0);
+	glTexCoord2f(tx, ty+ts);
 	glVertex2f(x, y+size);
+}
 
+void font::WriteString(const std::string &str, float x, float y, float size) {
+	Begin();
+	for (size_t i=0; i<str.size(); i++) {
+		int picture = pictures.of[(unsigned char)str[i]];
+		if (picture >= 0) quad(picture, x+i*size, y, size);
+	}
+	End();
+}
 
+void font::WriteChar(char ch, float x, float y, float size) {
+	if (ch >= 'a' && ch <= 'z') ch += 'A'-'a';
+	if (ch == '_' || ch == ' ') return;
 
-	glEnd();
-
+	int picture = pictures.of[(unsigned char)ch];
+	quad(picture >= 0 ? picture : big_num-1, x, y, size);
 }

@@ -1,0 +1,275 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+	<title>Bloboats</title>
+	<meta charset="utf-8">
+	<meta name="description" content="Bloboats, a boat racing game with blob physics, for the web">
+	<meta name="viewport" content="width=device-width, height=device-height, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+	<meta name="theme-color" content="#000000">
+	<meta name="mobile-web-app-capable" content="yes">
+	<meta name="apple-mobile-web-app-capable" content="yes">
+	<link rel="icon" href="data:,">
+	<style>
+	* { box-sizing: border-box; }
+	a { color: #867ae0; text-decoration: none; }
+	a:hover { text-decoration: underline; }
+	body {
+		position: fixed;
+		inset: 0;
+		margin: 0;
+		overflow: hidden;
+		display: flex;
+		flex-direction: column;
+		background: black;
+		color: #ccc;
+		font: 16px monospace;
+	}
+
+	/* The game takes over whatever size the canvas has here. */
+	canvas {
+		display: block;
+		flex: 1;
+		width: 100%;
+		min-height: 0;
+		outline: none;
+		touch-action: none;
+	}
+
+	.notice {
+		display: none;
+		position: absolute;
+		inset: 0;
+		margin: auto;
+		width: 220px;
+		height: 200px;
+		text-align: center;
+	}
+	.notice.open { display: block; }
+	#spinner {
+		position: absolute;
+		inset: 0;
+		margin: auto;
+		width: 48px;
+		height: 48px;
+		border: 2px solid #222;
+		border-left-color: #867ae0;
+		border-radius: 50%;
+		animation: turn 1.1s infinite linear;
+	}
+	@keyframes turn { to { transform: rotate(360deg); } }
+
+	/* Touch controls: on both sides of the picture in landscape, below it in
+	   portrait. body[data-mode] is what the game shows: a menu, a menu where
+	   something can be deleted, a race, a paused one, or a replay. */
+	#touch {
+		--key: clamp(48px, 17vh, 68px);
+		--edge: 12px;
+		display: none;
+		position: absolute;
+		inset: 0;
+		pointer-events: none;
+		user-select: none;
+		-webkit-user-select: none;
+		-webkit-touch-callout: none;
+	}
+	body.touch #touch { display: block; }
+	#touch > div {
+		display: none;
+		position: absolute;
+		gap: 4px;
+	}
+	.left { left: calc(var(--edge) + env(safe-area-inset-left)); }
+	.right { right: calc(var(--edge) + env(safe-area-inset-right)); }
+	.left, .right { bottom: calc(var(--edge) + env(safe-area-inset-bottom)); }
+
+	.key {
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		pointer-events: auto;
+		touch-action: none;
+		border: 1px solid #867ae0a0;
+		border-radius: 12px;
+		background: #867ae030;
+		color: #ddd;
+		font-size: 13px;
+	}
+	.key.held { background: #867ae0c0; color: #fff; }
+	.sign { font-size: 22px; }
+	.round { border-radius: 50%; }
+
+	#steer { grid-template: calc(var(--key) * 1.3) / repeat(2, calc(var(--key) * 1.2)); }
+	#drive { grid-template: var(--key) var(--key) / repeat(3, var(--key)); }
+	#jump { grid-area: 1 / 1; }
+	#turn { grid-area: 2 / 1; }
+	#thrust { grid-area: 1 / 2 / 3 / 4; font-size: 18px; }
+	#reverse { grid-area: 3 / 2 / 4 / 4; height: calc(var(--key) * 0.75); }
+
+	#arrows { grid-template: repeat(3, var(--key)) / repeat(3, var(--key)); }
+	#up { grid-area: 1 / 2; }
+	#prev { grid-area: 2 / 1; }
+	#next { grid-area: 2 / 3; }
+	#down { grid-area: 3 / 2; }
+	#choose { grid-template: var(--key) calc(var(--key) * 1.5) / var(--key) calc(var(--key) * 1.5); }
+	#delete { grid-area: 1 / 2; justify-self: center; width: var(--key); }
+	#back { grid-area: 2 / 1; align-self: end; height: var(--key); }
+	#ok { grid-area: 2 / 2; font-size: 18px; }
+
+	/* Below the time in the corner of the picture */
+	#extra {
+		top: calc(36px + env(safe-area-inset-top));
+		right: calc(var(--edge) + env(safe-area-inset-right));
+	}
+	#extra .key { width: 44px; height: 40px; }
+
+	body:not([data-mode=menu]):not([data-mode=delete]) #extra { display: flex; }
+	body[data-mode=race] #steer, body[data-mode=paused] #steer,
+	body[data-mode=race] #drive, body[data-mode=paused] #drive,
+	body[data-mode=menu] #arrows, body[data-mode=delete] #arrows,
+	body[data-mode=menu] #choose, body[data-mode=delete] #choose { display: grid; }
+
+	body:not([data-mode=delete]) #delete,
+	body[data-mode=race] #exit,
+	body[data-mode=paused] #pause,
+	body:not([data-mode=replay]) #go { display: none; }
+
+	@media (orientation: landscape) {
+		/* Smaller in menus, to keep off the text */
+		body[data-mode=menu] #touch, body[data-mode=delete] #touch { --key: 44px; --edge: 8px; }
+		/* Races are bright, unlike menus. */
+		body:not([data-mode=menu]):not([data-mode=delete]) .key:not(.held) { background: #201a4870; color: #fff; }
+	}
+	@media (orientation: portrait) {
+		#touch {
+			--key: clamp(44px, 15vw, 68px);
+			position: relative;
+			inset: auto;
+			flex: none;
+			height: calc(var(--key) * 3 + 72px + env(safe-area-inset-bottom));
+		}
+		#extra { top: 6px; }
+	}
+
+	/* For names */
+	#ask {
+		display: none;
+		position: absolute;
+		top: 12%;
+		left: 50%;
+		transform: translateX(-50%);
+		width: min(90%, 360px);
+		padding: 16px;
+		border: 1px solid #867ae0a0;
+		border-radius: 12px;
+		background: #181630f0;
+	}
+	#ask.open { display: block; }
+	#ask input {
+		width: 100%;
+		margin: 12px 0;
+		padding: 8px;
+		border: 1px solid #867ae0a0;
+		border-radius: 8px;
+		background: black;
+		color: #fff;
+		font: 20px monospace;
+		text-transform: uppercase;
+	}
+	#ask div { display: flex; gap: 8px; }
+	#ask button { flex: 1; height: 44px; font: 16px monospace; }
+	</style>
+</head>
+<body data-mode="menu">
+	<canvas id="canvas" tabindex="-1" oncontextmenu="event.preventDefault()"></canvas>
+
+	<!-- data-key: 0 to 8 are the KEY_ values of src/config.h, the rest are the
+	     menu keys in web_key() of src/web.cpp. -->
+	<div id="touch" aria-hidden="true">
+		<div id="steer" class="left">
+			<div class="key sign" data-key="2">&#9664;&#xFE0E;</div>
+			<div class="key sign" data-key="3">&#9654;&#xFE0E;</div>
+		</div>
+		<div id="drive" class="right">
+			<div class="key round" id="jump" data-key="4">Jump</div>
+			<div class="key round" id="turn" data-key="5">Turn</div>
+			<div class="key round" id="thrust" data-key="0">Thrust</div>
+			<div class="key" id="reverse" data-key="1">Reverse</div>
+		</div>
+		<div id="arrows" class="left">
+			<div class="key sign" id="up" data-key="9">&#9650;&#xFE0E;</div>
+			<div class="key sign" id="prev" data-key="11">&#9664;&#xFE0E;</div>
+			<div class="key sign" id="next" data-key="12">&#9654;&#xFE0E;</div>
+			<div class="key sign" id="down" data-key="10">&#9660;&#xFE0E;</div>
+		</div>
+		<div id="choose" class="right">
+			<div class="key round" id="delete" data-key="15">Del</div>
+			<div class="key round" id="back" data-key="14">Back</div>
+			<div class="key round" id="ok" data-key="13">OK</div>
+		</div>
+		<div id="extra">
+			<div class="key" id="exit" data-key="14">Exit</div>
+			<div class="key sign" data-key="7">&#8722;</div>
+			<div class="key sign" data-key="6">+</div>
+			<div class="key sign" id="go" data-key="0">&#9654;&#xFE0E;</div>
+			<div class="key" id="pause" data-key="8">II</div>
+		</div>
+	</div>
+
+	<form id="ask" autocomplete="off">
+		<label id="ask-title" for="ask-text"></label>
+		<input id="ask-text" type="text" autocapitalize="characters" autocorrect="off" spellcheck="false" enterkeyhint="done">
+		<div>
+			<button type="button" class="key" id="ask-cancel">Cancel</button>
+			<button type="submit" class="key">OK</button>
+		</div>
+	</form>
+
+	<div class="notice" id="loading">
+		<div id="spinner"></div>
+		<div id="status">Downloading...</div>
+	</div>
+	<div class="notice open" id="welcome">
+		<a href="#" id="load">Click here to load</a><br>
+		~4.4mb, plus 4mb of music
+	</div>
+
+	<script src="touch.js"></script>
+	<script>
+		const byId = (id) => document.getElementById(id);
+
+		function fail(text) {
+			touchControls.stop();
+			byId('spinner').style.display = 'none';
+			byId('loading').classList.add('open');
+			byId('status').textContent = text;
+		}
+
+		var Module = {
+			canvas: byId('canvas'),
+			/* Options as in the native version: ?arg=--nosound */
+			arguments: new URLSearchParams(location.search).getAll('arg'),
+			touchMode: touchControls.mode,
+			askText: touchControls.ask,
+			onRuntimeInitialized() {
+				byId('loading').classList.remove('open');
+				touchControls.start((key, down) => Module._web_key(key, down));
+				new ResizeObserver(() => window.dispatchEvent(new Event('resize'))).observe(Module.canvas);
+			},
+			onAbort: () => fail('Sorry, the game has crashed. Please reload.'),
+			onExit: (code) => fail(code ? 'The game cannot start here. It needs WebGL.' : 'The game has ended.'),
+		};
+		Module.canvas.addEventListener('webglcontextlost', () => fail('The graphics were reset. Please reload.'));
+
+		/* The click also allows the game to make sound. */
+		byId('load').addEventListener('click', (ev) => {
+			ev.preventDefault();
+			byId('welcome').classList.remove('open');
+			byId('loading').classList.add('open');
+			const script = document.createElement('script');
+			script.src = 'index.js';
+			script.onerror = () => fail('The download failed. Please reload.');
+			document.head.appendChild(script);
+		});
+	</script>
+</body>
+</html>

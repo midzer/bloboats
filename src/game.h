@@ -20,31 +20,17 @@
 #ifndef _GAME_H_
 #define _GAME_H_
 
-#include <SDL.h>
-#include "SDL_opengl.h"
-
-
-#include "vec.h"
-#include "particle.h"
-#include "spring.h"
-#include "level.h"
-
-#include "element.h"
-
-#include "model.h"
-#include "models/paatti.h"
-#include "models/hirvio.h"
-#include "models/invader.h"
-#include "models/broken.h"
-#include "models/boulder.h"
-#include "models/tux.h"
-
-#include "text.h"
-
 #include <vector>
 
+#include "SDL_stdinc.h"
 
-const Uint32 ms_physframetime = 5; // 1 frame / 10 ms => 100 frames / s
+#include "vec.h"
+#include "level.h"
+#include "model.h"
+#include "recording.h"
+#include "text.h"
+
+const Uint32 ms_physframetime = 5; // 1 frame / 5 ms => 200 frames / s
 const double dt = 0.001*ms_physframetime; // 0.005 seconds per frame = delta time = dt
 // dt is now fixed to be 0.005 -- can't change anymore easily! optimizing
 
@@ -55,71 +41,80 @@ const double dt = 0.001*ms_physframetime; // 0.005 seconds per frame = delta tim
 #define RECORD_SPACE 16
 #define RECORD_C 32
 
+// A race: the level, the boats and everything else that moves. It needs neither
+// a window nor the time of day. Equal controls always give an equal race.
+
 class game {
 public:
+	enum result { RUNNING, FINISHED, FAILED };
+
 	game();
 	~game();
 
-	void makeship(float x, float y, float vx, float vy, float angle, char *tex);
-	void makeghost(float x, float y, float vx, float vy, float angle, char *tex);
+	// With a player, a ghost of the recording (or none) comes along. Without one,
+	// the recording is shown. The game only refers to it. Exits if there is no
+	// such level.
+	void load(Uint32 level, bool player, recording *ghost);
 
-	void makelevel(char *p, float x, float y, float angle, float zoom, char *tex);
-	void makelevel(FILE *fp, char *tex);
+	// One frame of dt seconds. The controls are the RECORD_ values of the keys
+	// held, but RECORD_SPACE only when just pressed.
+	result step(Uint8 controls);
 
-	void focus();
+	void display(float ghostalpha);
 
-	void setice(int i, int side, GLuint icetex, float f);
-	void setground(int i, int side, GLuint groundtex, float f);
+	// tutorial texts to be shown now
+	void displaytexts();
 
-	void setgoal(float x, float y, float r, char *tex);
+	model *followed(); // the boat to be shown
+	int music; // of this level, or -1
 
-	void setrecord(element *first);
-	void setghost(element *first, float alpha);
+	double t; // time elapsed in seconds; after FINISHED, that of the winner
 
-	void savelevel(FILE *fp);
-
-	double simulate();
-
-	void maketentacle(float x, float y, float angle, float scale, char *tex);
-	void makeinvader(float x, float y, float minx, float maxx, char *tex);
-	void makeboulder(float x, float y, float angle, float scale, char *tex);
-	void maketux(float x, float y, float angle, float scale, char *tex);
-
- 
-	Uint32 stime;
-	Uint32 nextframe;
-	double t;	
-
-	int omx, omy, mx, my; // mouse coordinates
-
-	GLuint iceID;
-	GLuint groundID;
-
-	model *malli;
-	level *taso;
-
-	model *goal;
-	float goalr;
-
-	Uint8 record;
-	element *recelement;
-
-	Uint8 player;
-
-	Uint8 ghost;
+	model *malli; // the player's boat
 	model *ghostboat;
-	float ghostalpha;
-
-	element *ghostelement;
-
+	model *goal;
+	model *mallidead; // debris
 	model *ghostdead;
-	model *mallidead;
-
-	std::vector <text> texts;
+	level *taso;
 	std::vector <model*> enemies;
+
+	recording record; // of this race
 
 	bool tuxfound;
 
+	float fwd; // how far the view is ahead of the boat, for a zoom level of 1
+
+	void showtextures(); // F1, then H, 4 and X: marks edges even if they are plain
+
+private:
+	game(const game&);
+	game &operator=(const game&);
+
+	void setedge(int wall, int side, int type, float f);
+
+	void act(model *m);
+	Uint8 control(model *boat, Uint8 controls); // returns those that had an effect
+	void turnview();
+	void boatsounds(model *boat, float mindamage);
+	void engine(bool on);
+	model *touched(model *boat, bool tuxes);
+	void crash(model *enemy);
+
+	std::vector <text> texts;
+
+	float goalr;
+	recording *ghost;
+	bool ghostready; // recording has ended
+	bool ghostgone; // it has reached the goal before the player
+
+	float targetfwd;
+
+	int deadsteps; // since the followed boat was wrecked
+
+	double clonktime, splashtime;
+
+	GLuint iceID;
+	GLuint groundID;
 };
 
 #endif

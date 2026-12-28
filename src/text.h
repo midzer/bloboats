@@ -22,11 +22,11 @@
 
 #include "vec.h"
 
-#include <iostream>
+#include <string>
 
 class text {
 public:
-	text(int l, char *s, vec a, vec b);
+	text(int l, const std::string &s, vec a, vec b);
 
 	int line; // line number
 	std::string str; // text

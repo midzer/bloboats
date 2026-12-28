@@ -19,6 +19,6 @@
 
 #include "text.h"
 
-text::text(int l, char *s, vec a, vec b):line(l),str(s),lu(a),rl(b) {
+text::text(int l, const std::string &s, vec a, vec b):line(l),str(s),lu(a),rl(b) {
 }
 

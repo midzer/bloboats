@@ -17,17 +17,21 @@
     51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
 */
 
-#ifndef _CONNECTION_H_
-#define _CONNECTION_H_
+#ifndef _RACE_H_
+#define _RACE_H_
 
-#include "SDL_net.h"
+#include <functional>
+#include <string>
 
-class connection {
-public:
-	int channel;
-	Uint32 idcode;
-	IPaddress address;
-	
-};
+#include "screen.h"
+#include "game.h"
+
+// Races with the current player. At the end, `finished` gets an MSG_ value and
+// the time.
+screen *newrace(int level, std::function<void(int message, double time)> finished);
+
+// Shows a recording, between its title and its time. Closes at once if the file
+// is broken.
+screen *newreplay(const std::string &file);
 
 #endif

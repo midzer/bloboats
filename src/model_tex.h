@@ -20,21 +20,16 @@
 #ifndef _MODEL_TEX_H_
 #define _MODEL_TEX_H_
 
-#include "SDL_opengl.h"
-
+#include "vec.h"
 #include "particle.h"
-#include "window.h"
 
 class model_tex {
 public:
 	model_tex();
-	model_tex(GLuint texID, vec t1, vec t2, vec t3, particle *p1, particle *p2, particle *p3);
+	model_tex(vec t1, vec t2, vec t3, particle *p1, particle *p2, particle *p3);
 
-	void display();
-	void display_solid();
-	void display_lines();
-
-	GLuint texID;
+	void display(); // between glBegin(GL_TRIANGLES) and glEnd()
+	void display_lines(); // between glBegin(GL_LINES) and glEnd()
 
 	vec t1, t2, t3;
 	particle *p1, *p2, *p3;

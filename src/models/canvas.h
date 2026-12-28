@@ -24,9 +24,6 @@
 #include "../model.h"
 
 
-#include <string>
-using std::string;
-
 #define CANVAS_BENDL 0
 #define CANVAS_BENDR 0
 #define CANVAS_STRETCH 0
@@ -44,9 +41,7 @@ using std::string;
 
 class canvas : public model {
 public:
-	canvas();
-	canvas(vec center, float w, float h, int n, int m, char *tex);
-	~canvas();
+	canvas(vec center, float w, float h, int n, int m, const char *tex);
 
 	void bendleft(double dt);
 	void bendright(double dt);
@@ -60,9 +55,6 @@ public:
 
 	void update(double dt);
 
-	void reloadtexture();
-	void unloadtexture();
-
 	double a_bend;
 	double a_stretch;
 
@@ -71,8 +63,6 @@ public:
 
 	int n;
 	int m;
-
-	string texpath;
 
 private:
 };

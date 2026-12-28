@@ -20,51 +20,22 @@
 #ifndef _MENUTEXT_H_
 #define _MENUTEXT_H_
 
-#define EPSILON 0.001
-
 #include <string>
-#include <iostream>
 
-using std::string;
-
-const float pipertwo = 1.570796326;
-
-#include <stdlib.h>
-#include <stdio.h>
-#include <string.h>
-#include <math.h>
-
-#include "SDL.h"
-
-#include "window.h"
-#include "graphics.h"
-#include "font.h"
+// A line in a menu. It grows and waves the closer it is to the selected one.
+// Titles start with an asterisk and are larger.
 
 class menutext {
 public:
-	menutext(char *txt);
-	menutext(string txt);
-	menutext();
-	~menutext();
+	menutext(const std::string &txt = "");
 
-	void settext(char *txt);
-
+	void act(); // every 10 ms
 	void display(float y);
-	void act();
+
+	std::string text;
 
 	float sel;
 	float target;
-
-	string text;
-
-	float fade(float s);
-	float wavex(float x);
-	float wavey(float x);
-	float wavez(float x);
-
-	float movex;
-
 };
-
 
 #endif

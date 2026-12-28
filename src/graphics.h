@@ -20,68 +20,41 @@
 #ifndef _GRAPHICS_H_
 #define _GRAPHICS_H_
 
-#include <stdlib.h>
+#include <map>
+#include <string>
 
 #include "SDL.h"
-#include "SDL_image.h"
 
-#include "SDL_opengl.h"
-
-#include "window.h"
-#include "texfile.h"
-
-#include <list>
-
-using std::list;
+#include "gl.h"
 
 class graphics
 {
 	public:
-		graphics();
-		~graphics();
+		SDL_Surface *LoadPicture(const std::string &file); // exits if it can't
+		void FreePicture(SDL_Surface *picture);
 
-		SDL_Surface * LoadPicture(char *file);
-		SDL_Surface * LoadPicture_NoExit(char *file);
-		void DrawIMG(SDL_Surface *destsurface, SDL_Surface *img, int x, int y);
-		void DrawPartOfIMG(SDL_Surface *destsurface, SDL_Surface *img, int x, int y, int w, int h, int x2, int y2);
-		void SetTransparentColor(SDL_Surface *image, Uint8 r, Uint8 g, Uint8 b);
-
-		void RemoveTransparentColor(SDL_Surface *image, Uint8 r, Uint8 g, Uint8 b);
-		Uint32 MapRGB(SDL_Surface *image, Uint8 r, Uint8 g, Uint8 b);
-		void GetRGB(Uint32 pixel, SDL_PixelFormat *fmt, Uint8 *r, Uint8 *g, Uint8 *b);
-
-		void PutPixel(SDL_Surface *image, Uint32 c, int x, int y);
-		void PutPixel(SDL_Surface *image, Uint32 c, Uint32 p, int x, int y);
-
-		void DrawLine(float r, float g, float b, int x1, int y1, int x2, int y2);
-		void DrawTextured(GLuint texID, float x1, float y1, float x2, float y2, float x3, float y3,
-			float tx1, float ty1, float tx2, float ty2, float tx3, float ty3);
+		// between glBegin() and glEnd()
 		void DrawTextured(float x1, float y1, float x2, float y2, float x3, float y3,
 			float tx1, float ty1, float tx2, float ty2, float tx3, float ty3);
 		void DrawSolid(float x1, float y1, float x2, float y2, float x3, float y3);
 		void OutlineTriangle(float x1, float y1, float x2, float y2, float x3, float y3);
 
+		// from metres to the units of the window, and back
+		float projectx(double x);
+		float projecty(double y);
 
-		void freetexture(GLuint tex);
+		double backprojectx(float x);
+		double backprojecty(float y);
 
-		int projectx(double x);
-		int projecty(double y);
+		// Every picture is loaded once and kept until the end.
+		GLuint texture(const std::string &filename);
 
-		double backprojectx(int x);
-		double backprojecty(int y);
+		void clear(float r, float g, float b); // starts a new picture
 
-		GLuint maketexture(char *filename);
-		GLuint remaketexture(char *filename);
-
-		void reloadtextures();
-
-		void deletetexture(GLuint tex);
-
-		void clear();
-
-		std::list<texfile> surfacelist;
+		bool headless = false; // for tests: no textures
 
 	private:
+		std::map<std::string, GLuint> textures;
 };
 
 #endif

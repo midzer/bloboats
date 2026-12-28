@@ -18,10 +18,10 @@
 */
 
 #include "spring.h"
+#include <stdio.h>
+#include <stdlib.h>
 
-extern graphics Graphics;
-
-spring::spring():alive(false),p1(0),p2(0){
+spring::spring():alive(false),p1(0),p2(0),nlen(0),maxdiff(0),a(0),origlen(0),damp(0),edamp(0) {
 }
 spring::spring(particle *p1, particle *p2, double nlen, double maxdiff, double a, double damp): alive(true), p1(p1),p2(p2),nlen(nlen),
 maxdiff(maxdiff),a(a),origlen(nlen),damp(damp) {
@@ -69,15 +69,6 @@ void spring::act(double dt) {
 	}
 
 
-}
-
-void spring::display(float r, float g, float b) {
-   int x1 = Graphics.projectx(p1->p.x);
-   int y1 = Graphics.projecty(p1->p.y);
-   int x2 = Graphics.projectx(p2->p.x);
-   int y2 = Graphics.projecty(p2->p.y);
-
-   Graphics.DrawLine(r, g, b, x1, y1, x2, y2);
 }
 
 void spring::normlen_reset() {

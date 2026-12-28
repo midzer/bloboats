@@ -22,15 +22,13 @@
 
 class water {
 public:
-	float w(float x);
-	float dw(float x);
+	float w(float x); // height at x
+	float dw(float x); // slope at x
 	void set_t(float t);
 
-	float wt;
-	float dt;
-	float t;
+	float wt = 0;
+	float dt = 0;
+	float t = 0;
 };
-
-
 
 #endif

@@ -45,10 +45,10 @@ int boulder_tx[5][3]={ {0,1,2},{0,2,5},{0,5,3},{3,5,6},{3,4,6} };
 int boulder_w[5][3]={ {0,1,2},{0,2,5},{0,5,3},{3,5,6},{3,4,6} };
 
 
-boulder::boulder(double cx, double cy, double angle, double scale, char *tex) : model(1500),
+boulder::boulder(double cx, double cy, double angle, double scale, const char *tex) : model(1500),
 a_bend(0), a_stretch(0), a_strive(0), striven(false) { // hardness
 	if (!loadmodel( "models/boulder.mdl" , cx, cy, angle, scale, hardness, -40.0) ) {
-		fprintf (stderr, "Couldn't interpret \"%s\"! Critical!\n", Path->data("models/boulder.mdl") );
+		fprintf (stderr, "Couldn't interpret \"%s\"! Critical!\n", Path->data("models/boulder.mdl").c_str() );
 		exit(1);
 	}
 
@@ -57,12 +57,11 @@ a_bend(0), a_stretch(0), a_strive(0), striven(false) { // hardness
 	minhardness=800;
 	maxhardness=800;
 
-	fprintf (stderr, "5 new model_tex\n");
 	t = new model_tex[5];
-	texID = Graphics.maketexture( Path->data(tex) );
+	texID = Graphics.texture( Path->data(tex) );
 
 	for (int i=0; i<5; i++) {
-		t[i] = model_tex(texID, boulder_tc[boulder_tx[i][0]]/512.0, boulder_tc[boulder_tx[i][1]]/512.0,
+		t[i] = model_tex(boulder_tc[boulder_tx[i][0]]/512.0, boulder_tc[boulder_tx[i][1]]/512.0,
 					boulder_tc[boulder_tx[i][2]]/512.0, &p[boulder_tx[i][0]], &p[boulder_tx[i][1]], &p[boulder_tx[i][2]] );
 	}
 
@@ -87,10 +86,6 @@ a_bend(0), a_stretch(0), a_strive(0), striven(false) { // hardness
 
 }
 
-
-boulder::~boulder() {
-	Graphics.deletetexture(texID);
-}
 
 void boulder::bendleft(double dt) {
 }
@@ -159,8 +154,12 @@ float boulder::getwaterdamage() {
 }
 
 void boulder::updatewalls() {
+	wallsold=true;
+}
+
+void boulder::buildwalls() {
 	for (int i=0; i<5; i++) {
-		walls[i] = wall( 0, p[boulder_w[i][0]].p, p[boulder_w[i][1]].p, p[boulder_w[i][2]].p );
+		walls[i] = wall( p[boulder_w[i][0]].p, p[boulder_w[i][1]].p, p[boulder_w[i][2]].p );
 	}
 }
 
@@ -170,6 +169,11 @@ bool boulder::checkwalls(vec mp) {
 //	return true;
 
 	if (midpoint().y >= 100.0 || alive < 300) return false; // bah, useless that high :)
+
+	if (wallsold) {
+		buildwalls();
+		wallsold=false;
+	}
 
 	for (int i=0; i<5; i++) {
 
@@ -217,28 +221,6 @@ void boulder::springs_act(double dt) {
 }
 
 void boulder::particles_act(double dt, wall *walls, int numwalls, double t) {
-	if (alive) {
-		// copy meaningful walls to another array and check only them.
-
-		wall **checktable = new wall*[numwalls];
-		int nearbywalls = 0;
-	
-		// make optimization table
-		for (int i=0; i<numwalls; i++) {
-			float r = walls[i].r+radius;
-			if ( (walls[i].mp - midpoint()).abs2() <= r*r+1.0 ) {
-				checktable[nearbywalls++] = &walls[i];
-			}
-		}
-
-		// particles act
-		for (int j=0; j<numparticles; j++) {
-			p[j].act(dt, checktable, nearbywalls);
-		}
-
-		delete[] checktable;
-
-	}
-
+	if (alive) model::particles_act(dt, walls, numwalls, t);
 }
 

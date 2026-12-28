@@ -33,15 +33,10 @@ extern graphics Graphics;
 
 extern const float gravity;
 
-canvas::canvas() {
-}
-
-canvas::canvas( vec center, float w, float h, int n, int m, char *tex) : model(3000),
+canvas::canvas( vec center, float w, float h, int n, int m, const char *tex) : model(3000),
 a_bend(0), a_stretch(0), a_strive(0), striven(false),n(n),m(m) { // hardness
 
 	type = -1;
-
-	texpath = (string)(Path->data(tex));
 
 	minhardness = hardness;
 	maxhardness = hardness;
@@ -121,7 +116,7 @@ a_bend(0), a_stretch(0), a_strive(0), striven(false),n(n),m(m) { // hardness
 //	s[l++] = spring( &p[n], &p[(n+1)*m+n], (p[n].p-p[(n+1)*m+n].p).abs()*1.2, 0.0, hardness, -200);
 
 	t = new model_tex[n*m*2];
-	texID = Graphics.maketexture(Path->data(tex));
+	texID = Graphics.texture( Path->data(tex) );
 
 	// texture;
 
@@ -133,10 +128,10 @@ a_bend(0), a_stretch(0), a_strive(0), striven(false),n(n),m(m) { // hardness
 		for (int i=0; i<n; i++) {
 			float x = (double)i/double(n);
 			float y = (double)j/double(m)*0.43;
-			t[l++] = model_tex(texID, vec(x, y), vec(x+dx, y), vec(x, y+dy),
+			t[l++] = model_tex(vec(x, y), vec(x+dx, y), vec(x, y+dy),
 				&p[ j*(n+1)+i ], &p[ j*(n+1)+i+1 ], &p[ (j+1)*(n+1)+i] );
 
-			t[l++] = model_tex(texID, vec(x+dx, y+dy), vec(x+dx, y), vec(x, y+dy),
+			t[l++] = model_tex(vec(x+dx, y+dy), vec(x+dx, y), vec(x, y+dy),
 				&p[ (j+1)*(n+1)+i+1 ], &p[ j*(n+1)+i+1 ], &p[ (j+1)*(n+1)+i] );
 
 		}
@@ -147,30 +142,6 @@ a_bend(0), a_stretch(0), a_strive(0), striven(false),n(n),m(m) { // hardness
 
 	radius=-1;
 
-
-}
-
-canvas::~canvas() {
-	Graphics.deletetexture(texID);
-}
-
-
-void canvas::unloadtexture() {
-	Graphics.deletetexture(texID);
-}
-
-void canvas::reloadtexture() {
-	texID = Graphics.maketexture((char*)texpath.c_str());
-
-	int l=0;
-	float dx = 1.0/double(n);
-	float dy = 1.0/double(m)*0.43;
-
-	for (int j=0; j<m; j++) {
-		for (int i=0; i<n; i++) {
-			t[l++].texID = texID;
-		}
-	}
 
 }
 

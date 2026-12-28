@@ -48,10 +48,10 @@ int tx[36][6]={
 {21,28,0, 3,2,1}, {21,22,0, 3,0,1}
 };
 
-paatti::paatti(double cx, double cy, double angle, double scale, char *tex) : model(1500),
+paatti::paatti(double cx, double cy, double angle, double scale, const char *tex) : model(1500),
 a_bend(0), a_stretch(0), a_strive(0), striven(false) { // hardness
 	if (!loadmodel( "models/paatti.mdl" , cx, cy, angle, scale, hardness, -400.0) ) {
-		fprintf (stderr, "Couldn't interpret \"%s\"! Critical!\n", Path->data("models/paatti.mdl") );
+		fprintf (stderr, "Couldn't interpret \"%s\"! Critical!\n", Path->data("models/paatti.mdl").c_str() );
 		exit(1);
 	}
 
@@ -61,10 +61,10 @@ a_bend(0), a_stretch(0), a_strive(0), striven(false) { // hardness
 	maxhardness=800;
 
 	t = new model_tex[36];
-	texID = Graphics.maketexture( Path->data(tex) );
+	texID = Graphics.texture( Path->data(tex) );
 
 	for (int i=0; i<36; i++) {
-		t[i] = model_tex(texID, tc[tx[i][0]]/512.0, tc[tx[i][1]]/512.0, tc[tx[i][2]]/512.0,
+		t[i] = model_tex(tc[tx[i][0]]/512.0, tc[tx[i][1]]/512.0, tc[tx[i][2]]/512.0,
 					&p[tx[i][3]], &p[tx[i][4]], &p[tx[i][5]] );
 	}
 
@@ -76,11 +76,6 @@ a_bend(0), a_stretch(0), a_strive(0), striven(false) { // hardness
 	ugly_g = 0.9;
 	ugly_b = 1.0;
 
-}
-
-
-paatti::~paatti() {
-	Graphics.deletetexture(texID);
 }
 
 

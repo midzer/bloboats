@@ -36,8 +36,7 @@ const int hirvio_splash[HIRVIO_SPLASH]={12, 26};
 
 class hirvio : public model {
 public:
-	hirvio(double cx, double cy, double angle, double scale, char *tex);
-	~hirvio();
+	hirvio(double cx, double cy, double angle, double scale, const char *tex);
 	
 	void bendleft(double dt);
 	void bendright(double dt);
@@ -52,8 +51,6 @@ public:
 	void update(double dt);
 
 
-	double gethardness();
-
 	void changehardness_kbd(double dt);
 	void changehardness_mouse(int dy);
 
@@ -61,6 +58,7 @@ public:
 	float getwaterdamage();
 
 	void updatewalls();
+	void buildwalls();
 	bool checkwalls(vec mp);
 
 
@@ -71,6 +69,7 @@ public:
 	bool striven;
 
 	wall walls[15];
+	bool wallsold = true; // the model has moved since buildwalls()
 
 
 private:

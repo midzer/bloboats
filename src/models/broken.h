@@ -35,7 +35,6 @@
 class broken : public model {
 public:
 	broken(model *paat);
-	~broken();
 
 	void bendleft(double dt);
 	void bendright(double dt);
@@ -56,8 +55,6 @@ public:
 
 	double a_strive;
 	bool striven;
-
-	GLuint texID;
 
 private:
 };

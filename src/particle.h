@@ -23,9 +23,6 @@
 #include "vec.h"
 #include "wall.h"
 
-#include "graphics.h"
-#include "window.h"
-
 #define BOUNCE_EPSILON 0.01  // m/s
 
 class particle {
@@ -37,9 +34,7 @@ public:
 
 	void act(double dt, wall **walls, int numwalls); // delta time
 
-	void display(double r, double g, double b);
-
-	void detectcollision (double dt, vec &p, vec &v, wall **walls, int numwalls, int *nearestwall);
+	int detectcollision (double dt, vec &p, vec &v, wall **walls, int numwalls); // index of the wall or -1
 	int detectcollision (double dt, vec &p, vec &v, wall *walls);
 	int detectcollision_nov (vec &p, wall *walls); // no velocity
 

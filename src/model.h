@@ -20,9 +20,8 @@
 #ifndef _MODEL_H_
 #define _MODEL_H_
 
-#include <SDL.h>
 #include <math.h>
-#include <assert.h>
+#include <vector>
 
 #include "graphics.h"
 
@@ -39,12 +38,11 @@
 
 class model {
 public:
-	model(double cx, double cy, double angle, double scale);
 	model(double hardness);
 	model();
 	virtual ~model();
 
-	bool loadmodel(char *filename, double cx, double cy, double angle, double scale, double hardness, double damp);
+	bool loadmodel(const char *filename, double cx, double cy, double angle, double scale, double hardness, double damp);
 
 	bool flip(wall *walls, int numwalls);
 
@@ -81,40 +79,40 @@ public:
 
 	virtual void updatewalls();
 	virtual bool checkwalls(vec mp);
-	
-	void precision();
 
-	particle *p;
-	spring *s;
-	model_tex *t;
+	particle *p = 0;
+	spring *s = 0;
+	model_tex *t = 0;
 
-	int numparticles;
-	int numsprings;
-	int numtriangles;
+	int numparticles = 0;
+	int numsprings = 0;
+	int numtriangles = 0;
 
 
-	double hardness;
-	double hardness_p;
+	double hardness = 0;
+	double hardness_p = 0;
 
-	double minhardness;
-	double maxhardness;
+	double minhardness = 0;
+	double maxhardness = 0;
 
-	double time;
+	double time = 0;
 
-	float radius;
+	float radius = -1; // checks all walls if not positive
 
-	float ugly_r, ugly_g, ugly_b;
+	float ugly_r = 1, ugly_g = 1, ugly_b = 1;
 
-	GLuint texID;
-
-
-	int inwater;
+	GLuint texID = 0; // belongs to Graphics
 
 
-	int type;
+	int inwater = 0;
+
+	int type = -1;
 
 private:
-	void corrupt(char *filename);
+	model(const model&);
+	model &operator=(const model&);
+
+	std::vector<wall*> nearby; // walls close enough to be hit, in particles_act
 
 };
 

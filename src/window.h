@@ -21,45 +21,51 @@
 #define _WINDOW_H_
 
 #include "SDL.h"
-#include "SDL_opengl.h"
-
-#include <math.h>
+#include "vec.h"
 
 class window
 {
 	public:
-		window();
-		~window();
+		bool OpenWindow(); // as Config says
+		void CloseWindow();
 
-		SDL_Surface * OpenWindow(int width, int height, int bpp, Uint32 flags);
-		void SetTitle(char *text, char *icon);
-		bool Iconify();
-
+		void ApplyMode(); // after a change of the resolution or fullscreen in Config
+		void Update(); // once per picture, as such a change takes some time
 		void ToggleFullscreen();
+		void Iconify();
+		void Resized(); // finds out the new size
+		void Swap();
+
+		int Display() const; // the number of the monitor
+		void Size(int *w, int *h) const; // as resolutions count it
 
 		void Center(double cx, double cy);
 		void Viewarea(double x, double y);
+		vec frommouse(int x, int y); // metres
 
-		int width;
-		int height;
-		int bpp;
+		// The units of all drawing. These are pixels, unless the window is smaller
+		// than 800 x 600: the menus need that much, so everything shrinks then.
+		int width = 800;
+		int height = 600;
 
-		double centerx, centery;
-		double showx, showy;
+		// in metres
+		double centerx = 0, centery = 0;
+		double showx = 1, showy = 1;
 
-		double r2;
-		float r;
+		float r = 1; // radius of the circle around the visible area
 
-		int xlast, ylast;
-
-		Uint32 oldflags;
+		bool vsync = false;
 
 	private:
-		SDL_Surface *screen;
+		SDL_Window *win = 0;
+		SDL_GLContext context = 0;
 
+		int drawnw = 0, drawnh = 0; // the size Resized() has found
 
-
+		bool resizing = false; // the window doesn't have the size from Config yet
+		SDL_Rect asked = {0, 0, 0, 0};
+		int tries = 0; // to get this
+		Uint32 started = 0, lasttry = 0;
 };
 
 #endif
-

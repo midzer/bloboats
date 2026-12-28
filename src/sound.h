@@ -20,99 +20,32 @@
 #ifndef _SOUND_H_
 #define _SOUND_H_
 
+#include <string>
 
-#include <stdlib.h>
-#include <stdio.h>
-
-#include "compiling_settings.h"
-
-
-#if (SOUND == 1)
-
-
-#include "SDL_mixer.h"
-
-static Mix_Music *fadein_music;
-static int fadein_loops;
-static int fadein_ms;
+// A small mixer. Volumes go from 0 to 128. Nothing here does anything, or
+// fails, unless Start() has succeeded.
 
 namespace sound {
-	int Start();
-	int Stop();	
-	Mix_Chunk *LoadWAV(char *filename);
-	void FreeChunk(Mix_Chunk *chunk);
-	
-	int ChunkVolume(Mix_Chunk *chunk, int volume);
-	void SoundVolume(int volume);
+	struct chunk;
 
-	void SetChannels(int channels);
-	int ChannelVolume(int channel, int volume);
-	void PauseChannel(int channel);
-	void ResumeChannel(int channel);
+	bool Start();
+	void Stop();
+
+	chunk *LoadWAV(const std::string &filename); // 0 if it fails
+	void FreeChunk(chunk *c);
+
+	void ChunkVolume(chunk *c, int volume);
+	void ChannelVolume(int channel, int volume); // -1: all channels
 	void HaltChannel(int channel);
-	
-	int PlayChunk(int channel, Mix_Chunk *chunk, int loops);
-	
-	Mix_Music *LoadMusic(char *filename);
-	void FreeMusic(Mix_Music *music);
-	
-	int PlayMusic(Mix_Music *music, int loops);
 
+	void PlayChunk(int channel, chunk *c, int loops); // -1: any free channel, endless
 
-	void FadeInMusic_select(Mix_Music *music, int loops, int ms);
-	void FadeInMusic();
+	// Fades out what is playing, then fades in the new track and repeats it.
+	void PlayMusic(const std::string &filename);
+	void MusicVolume(int volume);
+	void FadeOutMusic(int ms);
 
-	int MusicVolume(int volume);
-	void PauseMusic();
-	void ResumeMusic();
-	int HaltMusic();
-	
-	int FadeOutMusic(int ms);
-	
-	int MusicPlaying();
-
-};
-
-#else
-
-namespace sound {
-	int Start();
-	int Stop();	
-	int *LoadWAV(char *filename);
-	void FreeChunk(int *chunk);
-	
-	int ChunkVolume(int *chunk, int volume);
-	void SoundVolume(int volume);
-
-	void SetChannels(int channels);
-	int ChannelVolume(int channel, int volume);
-	void PauseChannel(int channel);
-	void ResumeChannel(int channel);
-	void HaltChannel(int channel);
-	
-	int PlayChunk(int channel, int *chunk, int loops);
-	
-	int *LoadMusic(char *filename);
-	void FreeMusic(int *music);
-	
-	int PlayMusic(int *music, int loops);
-
-	void FadeInMusic_select(int *music, int loops, int ms);
-	void FadeInMusic();
-
-	
-	int MusicVolume(int volume);
-	void PauseMusic();
-	void ResumeMusic();
-	int HaltMusic();
-	
-	int FadeOutMusic(int ms);
-	
-	int MusicPlaying();
+	void Suspend(bool on); // while the game can't be seen
 };
 
 #endif
-
-
-#endif
-

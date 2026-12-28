@@ -20,8 +20,6 @@
 #include "model.h"
 #include "config.h"
 
-#include "compat.h"
-
 #include "path.h"
 
 extern path *Path;
@@ -30,13 +28,6 @@ extern graphics Graphics;
 extern config Config;
 
 const float gravity = -9.81*1.5;
-
-model::model(double cx, double cy, double angle, double scale) {
-//	if (!loadmodel(filename, cx, cy, angle, scale)) {
-//		fprintf (stderr, "Couldn't interpret \"%s\"! Critical!\n", filename);
-//		exit(1);
-//	}
-}
 
 model::model(double hardness): hardness(hardness), hardness_p(hardness) {
 }
@@ -51,31 +42,24 @@ model::~model() {
 }
 
 
-bool model::loadmodel(char *filename, double cx, double cy, double angle, double scale, double hardness, double damp) {
+bool model::loadmodel(const char *filename, double cx, double cy, double angle, double scale, double hardness, double damp) {
 	// loads the model (surprise!)
 
-	FILE *fp = fopen( Path->data(filename), "r");
+	FILE *fp = fopen( Path->data(filename).c_str(), "r");
 
 	if (!fp) {
-		fprintf(stderr, "No such file!\n");
+		fprintf(stderr, "No such file: \"%s\"\n", filename);
 		return false;
 	}
 
-	if ( fscanf(fp, "%d %d\n", &numparticles, &numsprings) != 2) {
+	if ( fscanf(fp, "%d %d\n", &numparticles, &numsprings) != 2 ||
+		numparticles <= 0 || numsprings < 0) {
 		fprintf(stderr, "Corrupted file! Number of particles or springs.\n");
+		fclose(fp);
 		return false;
 	}
 	p = new particle[numparticles];
 	s = new spring[numsprings];
-
-	if (!p) {
-		fprintf(stderr, "Couldn't get memory!\n");
-		return false;
-	}
-	if (!s) {
-		fprintf(stderr, "Couldn't get memory!\n");
-		return false;
-	}
 
 	double cosx = cos(angle);
 	double sinx = sin(angle);
@@ -83,20 +67,16 @@ bool model::loadmodel(char *filename, double cx, double cy, double angle, double
 	for (int i=0; i<numparticles; i++) {
 		p[i] = particle( vec(0,0), vec(0,0), 1.0 /* kg */, gravity, 0.05);
 
-		float x, y, m;
+		float x, y;
 
 		if (fscanf(fp, "%f %f\n", &x, &y)!=2) {
 			fprintf (stderr, "Corrupted file! (x, y)\n");
-			return false;
+			fclose(fp);
+		return false;
 		}
 
 		p[i].p.x = x;
 		p[i].p.y = y;
-		p[i].mass = 1.0;
-//		if (m>0.9) p[i].mass = m;
-//		else p[i].mass = 0.95;
-
-
 		p[i].p.rotate(cosx, sinx);
 		p[i].p*=scale;
 		p[i].p += vec(cx, cy);
@@ -106,20 +86,20 @@ bool model::loadmodel(char *filename, double cx, double cy, double angle, double
 		int a, b;
 		if (fscanf(fp, "%d %d\n", &a, &b)!=2) {
 			fprintf (stderr, "Corrupted file!\n");
-			return false;
+			fclose(fp);
+		return false;
 		}
 		if (a>=0 && b>=0 && a<numparticles && b<numparticles) {
 			vec d = p[a].p - p[b].p;
 			s[i] = spring( &p[a], &p[b], d.abs(), 0.0, hardness, damp);
 		} else {
 			fprintf(stderr, "Corrupted file!\n");
-			return false;
+			fclose(fp);
+		return false;
 		}
 	}
 
-	// reset texture
-	t = 0;
-	numtriangles = 0;
+	fclose(fp);
 
 	return true;
 }
@@ -163,96 +143,36 @@ bool model::flip(wall *walls, int numwalls) {
 void model::particles_act(double dt, wall *walls, int numwalls, double t) {
 // copy meaningful walls to another array and check only them.
 
-	wall **checktable = new wall*[numwalls];
-	int nearbywalls = 0;
+	nearby.clear();
 
-	// make optimization table
-	if (radius > 0) {
-		for (int i=0; i<numwalls; i++) {
-			float r = walls[i].r+radius;
-			if ( (walls[i].mp - midpoint()).abs2() <= r*r+1.0 ) {
-				checktable[nearbywalls++] = &walls[i];
-			}
-		}
-	} else {
-		for (int i=0; i<numwalls; i++) {
-			checktable[i] = &walls[i];
-		}
-		nearbywalls = numwalls;
+	vec mid = midpoint();
+	for (int i=0; i<numwalls; i++) {
+		float r = walls[i].r+radius;
+		if ( radius <= 0 || (walls[i].mp - mid).abs2() <= r*r+1.0 ) nearby.push_back(&walls[i]);
 	}
 
 	// particles act
 	for (int j=0; j<numparticles; j++) {
-		p[j].act(dt, checktable, nearbywalls);
+		p[j].act(dt, nearby.data(), (int)nearby.size());
 	}
-
-	delete[] checktable; // hox?
-
-/*
-	for (int i = 0; i < numparticles; i++) {
-		p[i].act(dt, walls, numwalls);
-	}
-*/
 }
 
 void model::display() {
+	if (!t) return;
+
 	if (Config.decoration != DEC_UGLY) {
-		if (t) {
-			GLuint tex = t[0].texID;
-	
-			glBindTexture(GL_TEXTURE_2D, t[0].texID);
-			glBegin(GL_TRIANGLES);
-
-			t[0].display();
-		
-			for (int i=1; i<numtriangles; i++) {
-				if (t[i].texID != tex) {
-					tex = t[i].texID;
-					glBindTexture(GL_TEXTURE_2D, tex);
-				}
-				t[i].display();
-			}
-
-			glEnd();
-
-
-		} else { // no textures
-			for (int i=0; i < numsprings; i++) {
-				if (s[i].alive) s[i].display(1.0, 1.0, 1.0);
-		 }
-		
-			for (int i=0; i < numparticles; i++) {
-				p[i].display(1.0, 1.0, 1.0);
-			}
-		}
-	} else {
-
-/*		glColor3f( ugly_r, ugly_g, ugly_b );
-		glDisable(GL_TEXTURE_2D);
+		glBindTexture(GL_TEXTURE_2D, texID);
 		glBegin(GL_TRIANGLES);
-
-		for (int i=0; i<numtriangles; i++) {
-			t[i].display_solid();
-		}
-
+		for (int i=0; i<numtriangles; i++) t[i].display();
 		glEnd();
-		glEnable(GL_TEXTURE_2D);
-		glColor3f( 1.0, 1.0, 1.0 );
-
-*/
-
+	} else {
 		glColor3f( ugly_r, ugly_g, ugly_b );
 		glDisable(GL_TEXTURE_2D);
 		glBegin(GL_LINES);
-
-		for (int i=0; i<numtriangles; i++) {
-			t[i].display_lines();
-		}
-
+		for (int i=0; i<numtriangles; i++) t[i].display_lines();
 		glEnd();
 		glEnable(GL_TEXTURE_2D);
 		glColor3f( 1.0, 1.0, 1.0 );
-
 	}
 }
 
@@ -348,14 +268,4 @@ void model::updatewalls() {
 
 bool model::checkwalls(vec mp) {
 	return false;
-}
-
-void model::precision() {
-/*	for (int i=0; i<numparticles; i++) {
-		p[i].p.x = compat::scraptail(p[i].p.x);
-		p[i].p.y = compat::scraptail(p[i].p.y);
-		p[i].v.x = compat::scraptail(p[i].v.x);
-		p[i].v.y = compat::scraptail(p[i].v.y);
-	}
-*/
 }

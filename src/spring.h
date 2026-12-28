@@ -20,8 +20,6 @@
 #ifndef _SPRING_H_
 #define _SPRING_H_
 
-#include "graphics.h"
-
 #include "vec.h"
 #include "particle.h"
 
@@ -33,8 +31,6 @@ public:
 	spring(particle *p1, particle *p2, double nlen, double maxdiff, double a, double damp);
 
 	void act(double dt);
-
-	void display(float r, float g, float b);
 
 	void normlen_reset();
 	void normlen_modify(double k);

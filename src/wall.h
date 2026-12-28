@@ -20,12 +20,8 @@
 #ifndef _WALL_H_
 #define _WALL_H_
 
-#include "SDL.h"
-#include "SDL_opengl.h"
-
+#include "gl.h"
 #include "vec.h"
-#include "graphics.h"
-#include "window.h"
 
 
 #define WALL_ONWALL_DIST 0.05
@@ -39,17 +35,20 @@
 class wall {
 public:
 	wall();
-	wall(GLuint texID, vec oa, vec ob, vec oc);
+	wall(vec oa, vec ob, vec oc);
 
 	void seticetexture(GLuint tex);
 	void setgroundtexture(GLuint tex);
 
+	bool visible(); // may be on screen
+
+	// between glBegin(GL_TRIANGLES) and glEnd()
 	void displayground();
 	void displayground_solid();
 
 	void displayedges();
 
-	void drawedge(GLuint tex, vec OA, vec AB, double AB_LEN, double F_AB);
+	void drawedge(GLuint tex, const vec &OA, const vec &AB, double AB_LEN, double F_AB);
 
 	bool max_midedge(vec &mp, float &r);
 
@@ -71,9 +70,6 @@ public:
 	vec mp;
 	double r2;
 	float r;
-
-	GLuint texID;
-	bool tex;
 
 	GLuint groundID;
 	bool groundtex;

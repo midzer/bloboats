@@ -19,17 +19,26 @@
 
 #include "wall.h"
 
+#include <stdio.h>
+
+#include "graphics.h"
+#include "window.h"
 #include "config.h"
 
 extern graphics Graphics;
 extern window Window;
 extern config Config;
 
-wall::wall(){
+wall::wall() : ab_x_ac(0), ab_x_ac_inv(0), ab_len2(0), ac_len2(0), bc_len2(0),
+	ab_lenp2(0), ac_lenp2(0), bc_lenp2(0), ab_lenp2_2(0), ac_lenp2_2(0), bc_lenp2_2(0),
+	ab_len(0), ac_len(0), bc_len(0), r2(0), r(0),
+	groundID(0), groundtex(false), iceID(0), icetex(false),
+	type_ab(WALL_DEFAULT), type_ac(WALL_DEFAULT), type_bc(WALL_DEFAULT),
+	f_ab(0), f_ac(0), f_bc(0), alive(false)
+{
 }
 
-wall::wall(GLuint texID, vec oa, vec ob, vec oc) {
-	this->texID = texID;
+wall::wall(vec oa, vec ob, vec oc) : wall() {
 
 	this->oa=oa;
 	this->ob=ob;
@@ -66,13 +75,6 @@ wall::wall(GLuint texID, vec oa, vec ob, vec oc) {
 	ac_len = 2*ac_lenp2;
 	bc_len = 2*bc_lenp2;
 
-	type_ab = 0; // edge type
-	type_ac = 0;
-	type_bc = 0;
-	f_ab = 0.0; // edge alignment
-	f_ac = 0.0;
-	f_bc = 0.0;
-
 // the smallest circle the triangle can be put in:
 // either it's midpoint is in the halfway of the longest edge or then in the crossing point of the
 // midnormals:
@@ -108,43 +110,30 @@ void wall::setgroundtexture(GLuint tex) {
 	groundID=tex;
 }
 
-void wall::displayground() {
+bool wall::visible() {
 	float dx = mp.x-Window.centerx;
 	float dy = mp.y-Window.centery;
+	return dx*dx+dy*dy <= (r+Window.r)*(r+Window.r);
+}
 
-	if ( dx*dx+dy*dy <= (this->r+Window.r)*(this->r+Window.r) ) {
-		int x1 = Graphics.projectx(oa.x);
-		int y1 = Graphics.projecty(oa.y);
-		int x2 = Graphics.projectx(ob.x);
-		int y2 = Graphics.projecty(ob.y);
-		int x3 = Graphics.projectx(oc.x);
-		int y3 = Graphics.projecty(oc.y);
-
-		Graphics.DrawTextured(x1, y1, x2, y2, x3, y3, oa.x/10, oa.y/10, ob.x/10, ob.y/10, oc.x/10, oc.y/10);
-	}
+void wall::displayground() {
+	if (!visible()) return;
+	Graphics.DrawTextured(Graphics.projectx(oa.x), Graphics.projecty(oa.y),
+		Graphics.projectx(ob.x), Graphics.projecty(ob.y),
+		Graphics.projectx(oc.x), Graphics.projecty(oc.y),
+		oa.x/10, oa.y/10, ob.x/10, ob.y/10, oc.x/10, oc.y/10);
 }
 
 void wall::displayground_solid() {
-	int x1 = Graphics.projectx(oa.x);
-	int y1 = Graphics.projecty(oa.y);
-	int x2 = Graphics.projectx(ob.x);
-	int y2 = Graphics.projecty(ob.y);
-	int x3 = Graphics.projectx(oc.x);
-	int y3 = Graphics.projecty(oc.y);
-
-	float dx = mp.x-Window.centerx;
-	float dy = mp.y-Window.centery;
-
-	if ( dx*dx+dy*dy <= (this->r+Window.r)*(this->r+Window.r) ) {
-		Graphics.DrawSolid(x1, y1, x2, y2, x3, y3);
-	}
+	if (!visible()) return;
+	Graphics.DrawSolid(Graphics.projectx(oa.x), Graphics.projecty(oa.y),
+		Graphics.projectx(ob.x), Graphics.projecty(ob.y),
+		Graphics.projectx(oc.x), Graphics.projecty(oc.y));
 }
 
 
 void wall::displayedges() {
-	vec a = mp-vec(Window.centerx, Window.centery);
-
-	if (a.abs2() <= (this->r +Window.r)*(this->r+Window.r) ) {
+	if (visible()) {
 		switch(type_ab) {
 			case WALL_GROUND:
 				if (groundtex) drawedge(groundID, oa, ab, ab_len, f_ab);
@@ -180,51 +169,45 @@ void wall::displayedges() {
 
 }
 
-void wall::drawedge(GLuint tex, vec OA, vec AB, double AB_LEN, double F_AB) {
-	float dx = mp.x-Window.centerx;
-	float dy = mp.y-Window.centery;
-
+void wall::drawedge(GLuint tex, const vec &OA, const vec &AB, double AB_LEN, double F_AB) {
 	if (Config.decoration != DEC_UGLY) {
+		vec N = vec(-AB.y, AB.x);
+		N /= N.abs();
 
-		if ( dx*dx+dy*dy <= (this->r+Window.r)*(this->r+Window.r)+2 ) {
-			vec N = vec(-AB.y, AB.x);
-			N /= N.abs();
-	
-			vec p1 = OA-N*(0.1*F_AB);
-			vec p2 = OA+AB-N*(0.1*F_AB);
-			vec p3 = OA+N*(0.6*F_AB)-AB*(0.3/AB_LEN);
-			vec p4 = OA+AB+N*(0.6*F_AB)+AB*(0.3/AB_LEN);
-	
-			int x1 = Graphics.projectx(p1.x); int y1 = Graphics.projecty(p1.y);
-			int x2 = Graphics.projectx(p2.x); int y2 = Graphics.projecty(p2.y);
-			int x3 = Graphics.projectx(p3.x); int y3 = Graphics.projecty(p3.y);
-			int x4 = Graphics.projectx(p4.x); int y4 = Graphics.projecty(p4.y);
-	
-			glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-			glBindTexture(GL_TEXTURE_2D, tex);
-			glBegin(GL_QUADS);
-	
-			glTexCoord2f(r/20.0, 0);
-			glVertex2f(x1, y1);
-	
-			glTexCoord2f((AB_LEN+r)/20.0, 0);
-			glVertex2f(x2, y2);
-	
-			glTexCoord2f( (AB_LEN+r)/20.0, 1/16.0 );
-			glVertex2f(x4, y4);
-	
-			glTexCoord2f( r/20.0, 1/16.0 );
-			glVertex2f(x3, y3);
-	
-			glEnd();
+		vec p1 = OA-N*(0.1*F_AB);
+		vec p2 = OA+AB-N*(0.1*F_AB);
+		vec p3 = OA+N*(0.6*F_AB)-AB*(0.3/AB_LEN);
+		vec p4 = OA+AB+N*(0.6*F_AB)+AB*(0.3/AB_LEN);
 
-		}
+		float x1 = Graphics.projectx(p1.x); float y1 = Graphics.projecty(p1.y);
+		float x2 = Graphics.projectx(p2.x); float y2 = Graphics.projecty(p2.y);
+		float x3 = Graphics.projectx(p3.x); float y3 = Graphics.projecty(p3.y);
+		float x4 = Graphics.projectx(p4.x); float y4 = Graphics.projecty(p4.y);
+
+		glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+		glBindTexture(GL_TEXTURE_2D, tex);
+		glBegin(GL_QUADS);
+
+		glTexCoord2f(r/20.0, 0);
+		glVertex2f(x1, y1);
+
+		glTexCoord2f((AB_LEN+r)/20.0, 0);
+		glVertex2f(x2, y2);
+
+		glTexCoord2f( (AB_LEN+r)/20.0, 1/16.0 );
+		glVertex2f(x4, y4);
+
+		glTexCoord2f( r/20.0, 1/16.0 );
+		glVertex2f(x3, y3);
+
+		glEnd();
+
 	} else { // ugly
 		vec p1 = OA;
 		vec p2 = OA+AB;
 	
-		int x1 = Graphics.projectx(p1.x); int y1 = Graphics.projecty(p1.y);
-		int x2 = Graphics.projectx(p2.x); int y2 = Graphics.projecty(p2.y);
+		float x1 = Graphics.projectx(p1.x); float y1 = Graphics.projecty(p1.y);
+		float x2 = Graphics.projectx(p2.x); float y2 = Graphics.projecty(p2.y);
 	
 		if (groundtex && tex == groundID) {
 			glColor3f(1.0, 0.8, 0.4);
@@ -233,8 +216,8 @@ void wall::drawedge(GLuint tex, vec OA, vec AB, double AB_LEN, double F_AB) {
 		}
 
 		glBegin(GL_LINES);
-		glVertex2d(x1, y1);
-		glVertex2d(x2, y2);
+		glVertex2f(x1, y1);
+		glVertex2f(x2, y2);
 		glEnd();
 
 		glColor3f(1.0, 1.0, 1.0);

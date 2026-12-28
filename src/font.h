@@ -20,39 +20,34 @@
 #ifndef _FONT_H_
 #define _FONT_H_
 
-#include <string.h>
+#include <string>
 
-#include "SDL.h"
-#include "SDL_opengl.h"
-
-#define FONT_NORMAL		0x000000
-#define FONT_XCENTERED	0x000010
-#define FONT_YCENTERED	0x000100
-#define FONT_CENTERED	0x000110
-#define FONT_RIGHTENED	0x001000
+#include "gl.h"
 
 #define FONT_BIG 0
 #define FONT_BL 1
 
 const char big_ch[]="\"'(),-./0123456789:;=?@ABCDEFGHIJKLMNOPQRSTUVWXYZ`";
-const int big_num = strlen(big_ch);
-
 
 class font {
 	public:
-		font();
-		~font();
-
-
 		void Initialize(int fonttype);
-		void Deinitialize(int fonttype);
-		void WriteString(char *str, float cx, float cy, float size);
-		void WriteChar(char str, float cx, float cy, float size);
+
+		static bool has(char ch); // whether there is a picture of it
+
+		// Characters without a picture leave a gap.
+		void WriteString(const std::string &str, float x, float y, float size);
+
+		// To move or size each character: Begin, any number of WriteChar, End.
+		// Unknown characters except spaces and underscores become a block.
+		void Begin();
+		void WriteChar(char ch, float x, float y, float size);
+		void End();
 
 	private:
+		void quad(int picture, float x, float y, float size);
 
-		int type;
-		GLuint texID;
+		GLuint texID = 0;
 
 };
 

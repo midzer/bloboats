@@ -17,43 +17,15 @@
     51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
 */
 
-#include "SDL.h"
-
 #include "config.h"
+
+#include <stdio.h>
+#include <string.h>
 
 #include "path.h"
 extern path *Path;
 
-#include "compiling_settings.h"
-
 config::config() {
-}
-
-void config::load() {
-	reswidth = SDL_GetVideoInfo()->current_w;
-	resheight = SDL_GetVideoInfo()->current_h;
-
-	decoration=2;
-	currentplayer=-1;
-	showghost=true;
-	sounds=true;
-
-	nolimit=false;
-
-	fullscreen = 1;
-
-	music=0;
-	fps=0;
-
-	musicvol = 6;
-	soundvol = 10;
-
-	newtimes = 0;
-
-	tux = 0;
-
-	zoomlevel=1.0;
-
 	keys[KEY_THRUST]=SDLK_UP;
 	keys[KEY_REVERSE]=SDLK_DOWN;
 	keys[KEY_CCW]=SDLK_LEFT;
@@ -63,137 +35,108 @@ void config::load() {
 	keys[KEY_ZOOMIN]=SDLK_f;
 	keys[KEY_ZOOMOUT]=SDLK_r;
 	keys[KEY_PAUSE]=SDLK_p;
+}
 
-#if DEBUG == 1
-	fprintf(stderr, "Loading config.\n");
-#endif
+// Bloboats 1.0 saved the key numbers of SDL 1.2. Returns 0 for unknown ones.
+static SDL_Keycode sdl1key(int key) {
+	static const SDL_Keycode from256[] = {
+		SDLK_KP_0, SDLK_KP_1, SDLK_KP_2, SDLK_KP_3, SDLK_KP_4, SDLK_KP_5, SDLK_KP_6,
+		SDLK_KP_7, SDLK_KP_8, SDLK_KP_9, SDLK_KP_PERIOD, SDLK_KP_DIVIDE, SDLK_KP_MULTIPLY,
+		SDLK_KP_MINUS, SDLK_KP_PLUS, SDLK_KP_ENTER, SDLK_KP_EQUALS,
+		SDLK_UP, SDLK_DOWN, SDLK_RIGHT, SDLK_LEFT, SDLK_INSERT, SDLK_HOME, SDLK_END,
+		SDLK_PAGEUP, SDLK_PAGEDOWN,
+		SDLK_F1, SDLK_F2, SDLK_F3, SDLK_F4, SDLK_F5, SDLK_F6, SDLK_F7, SDLK_F8, SDLK_F9,
+		SDLK_F10, SDLK_F11, SDLK_F12, SDLK_F13, SDLK_F14, SDLK_F15, 0, 0, 0,
+		SDLK_NUMLOCKCLEAR, SDLK_CAPSLOCK, SDLK_SCROLLLOCK, SDLK_RSHIFT, SDLK_LSHIFT,
+		SDLK_RCTRL, SDLK_LCTRL, SDLK_RALT, SDLK_LALT, SDLK_RGUI, SDLK_LGUI, SDLK_LGUI,
+		SDLK_RGUI, SDLK_MODE
+	};
+	const int known = sizeof(from256)/sizeof(*from256);
 
-	FILE *fp = fopen( Path->priv("config.dat"), "r");
-	if (fp) {
-	    unsigned int temp;
-		fscanf(fp, "resolution %d\n", &temp);
-		if ( temp <= 65535 ) {
-		    reswidth = SDL_GetVideoInfo()->current_w;
-		    resheight = SDL_GetVideoInfo()->current_h;
-		} else {
-            reswidth = (temp & 0xFFFF0000) >> 16;
-            resheight = temp & 0x0000FFFF;
-        }
+	if (key == 19) return SDLK_PAUSE;
+	if (key > 0 && key < 256) return key;
+	if (key >= 256 && key < 256+known) return from256[key-256];
+	return 0;
+}
 
-		int tmp=0;
+static int clamped(int n, int low, int high) {
+	return n < low ? low : n > high ? high : n;
+}
 
-		if ( fscanf(fp, "decoration %d\n", &decoration) == 1) {
-			if (decoration < 0 || decoration > 2) decoration = 2;
+void config::load() {
+	FILE *fp = fopen( Path->priv("config.dat").c_str(), "r");
+	if (!fp) return;
+
+	char line[200];
+	int nextkey = 0;
+
+	while (fgets(line, sizeof(line), fp)) {
+		char name[32];
+		float value;
+		int n;
+
+		if (sscanf(line, "%31s %f", name, &value) != 2) continue;
+
+		if (strcmp(name, "zoomlevel") == 0) {
+			if (value > 0.05 && value < 20.0) zoomlevel = value;
+			continue;
 		}
 
-		if ( fscanf(fp, "currentplayer %d\n", &currentplayer) == 1) {
-			if (currentplayer < 0 || currentplayer > 5) currentplayer=0;
+		if (sscanf(line, "%*s %d", &n) != 1) continue;
+
+		if (strcmp(name, "resolution") == 0) {
+			int w = (Uint32)n >> 16, h = n & 0xFFFF;
+			reswidth = w > 0 && h > 0 ? w : 0;
+			resheight = w > 0 && h > 0 ? h : 0;
 		}
-
-		if ( fscanf(fp, "showghost %d\n", &tmp) == 1) {
-			if (tmp==1) showghost=true;
-			else showghost=false;
+		else if (strcmp(name, "decoration") == 0) decoration = n >= 0 && n <= 2 ? n : DEC_FULL;
+		else if (strcmp(name, "currentplayer") == 0) currentplayer = n >= 0 && n < 6 ? n : -1;
+		else if (strcmp(name, "showghost") == 0) showghost = n == 1;
+		else if (strcmp(name, "sounds") == 0) sounds = n == 1;
+		else if (strcmp(name, "key") == 0 || strcmp(name, "sdl2key") == 0) {
+			SDL_Keycode key = name[0] == 'k' ? sdl1key(n) : n;
+			if (nextkey < KEYS && key) keys[nextkey] = key;
+			nextkey++;
 		}
-
-
-		if ( fscanf(fp, "sounds %d\n", &tmp) == 1) {
-			if (tmp==1) sounds=true;
-			else sounds=false;
-		}
-
-		for (int i=0; i<9; i++) {
-			if ( fscanf(fp, "key %d\n", &tmp) == 1) {
-				keys[i]=tmp;
-#if DEBUG == 1
-				fprintf(stderr, "Read: key%d %d\n", i, tmp);
-#endif
-			}
-		}
-
-		if (fscanf(fp, "zoomlevel %f\n", &zoomlevel) != 1) {
-			zoomlevel = 1.0;
-		}
-
-		if (fscanf(fp, "newtimes %d\n", &newtimes) != 1) {
-			newtimes = 0;
-		}
-
-		if (fscanf(fp, "music %d\n", &music) != 1) {
-			music = 0;
-		}
-
-		if (fscanf(fp, "musicvol %d\n", &musicvol) != 1) {
-			musicvol = 10;
-		}
-
-		if (fscanf(fp, "soundvol %d\n", &soundvol) != 1) {
-			soundvol = 10;
-		}
-
-		if (fscanf(fp, "fullscreen %d\n", &tmp) != 1) {
-			fullscreen = 1;
-		} else {
-			fullscreen = (bool)tmp;
-		}
-
-		if (fscanf(fp, "fps %d\n", &fps) != 1) {
-			fps = 0;
-		}
-
-		fclose(fp);
-
-#if DEBUG == 1
-		fprintf(stderr, "Config loaded.\n");
-#endif
-
-	} else {
-
-#if DEBUG == 1
-		fprintf(stderr, "Couldn't load config.\n");
-#endif
-
+		else if (strcmp(name, "newtimes") == 0) newtimes = n;
+		else if (strcmp(name, "music") == 0) music = n;
+		else if (strcmp(name, "musicvol") == 0) musicvol = clamped(n, 0, 10);
+		else if (strcmp(name, "soundvol") == 0) soundvol = clamped(n, 0, 10);
+		else if (strcmp(name, "fullscreen") == 0) fullscreen = n != 0;
+		else if (strcmp(name, "fps") == 0) fps = n;
 	}
 
+	fclose(fp);
 }
 
 
 void config::save() {
-
-#if DEBUG == 1
-	fprintf(stderr, "Saving config.\n");
-#endif
-
-	FILE *fp = fopen( Path->priv("config.dat"), "w+");
-	if (fp) {
-		fprintf (fp, "resolution %d\n", (reswidth << 16) | resheight);
-		fprintf (fp, "decoration %d\n", decoration);
-		fprintf (fp, "currentplayer %d\n", currentplayer);
-		fprintf (fp, "showghost %d\n", showghost);
-		fprintf (fp, "sounds %d\n", sounds);
-
-		for (int i=0; i<9; i++) {
-			fprintf (fp, "key %d\n", keys[i]);
-		}
-
-		fprintf (fp, "zoomlevel %f\n", zoomlevel);
-		fprintf (fp, "newtimes %d\n", newtimes);
-		fprintf (fp, "music %d\n", music);
-
-		fprintf (fp, "musicvol %d\n", musicvol);
-		fprintf (fp, "soundvol %d\n", soundvol);
-
-		fprintf (fp, "fullscreen %d\n", fullscreen);
-		fprintf (fp, "fps %d\n", fps);
-
-		fclose(fp);
-
-#if DEBUG == 1
-		fprintf(stderr, "Config saved.\n");
-#endif
-	} else {
-#if DEBUG == 1
-		fprintf (stderr, "Couldn't save config.\n");
-#endif
+	FILE *fp = fopen( Path->priv("config.dat").c_str(), "w");
+	if (!fp) {
+		fprintf (stderr, "Couldn't save the settings.\n");
+		return;
 	}
 
+	fprintf (fp, "resolution %d\n", (int)((Uint32)reswidth << 16 | resheight));
+	fprintf (fp, "decoration %d\n", decoration);
+	fprintf (fp, "currentplayer %d\n", currentplayer);
+	fprintf (fp, "showghost %d\n", showghost);
+	fprintf (fp, "sounds %d\n", sounds);
+
+	for (int i=0; i<KEYS; i++) {
+		fprintf (fp, "sdl2key %d\n", (int)keys[i]);
+	}
+
+	fprintf (fp, "zoomlevel %f\n", zoomlevel);
+	fprintf (fp, "newtimes %d\n", (int)newtimes);
+	fprintf (fp, "music %d\n", music);
+
+	fprintf (fp, "musicvol %d\n", musicvol);
+	fprintf (fp, "soundvol %d\n", soundvol);
+
+	fprintf (fp, "fullscreen %d\n", fullscreen);
+	fprintf (fp, "fps %d\n", fps);
+
+	fclose(fp);
+	Path->saved("config.dat");
 }

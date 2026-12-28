@@ -19,276 +19,105 @@
 
 #include "path.h"
 
+#include <stdio.h>
+#include <stdlib.h>
+#include <errno.h>
+#include <string.h>
 #include <sys/stat.h>
-#include <sys/types.h>
 
-#include "compiling_settings.h"
+#include "SDL.h"
 
-#include <iostream>
+#ifdef __EMSCRIPTEN__
+#include "web.h"
+#endif
 
-#include <dirent.h>
-
-using namespace std;
-
-
+static bool makedir(const std::string &dir) {
+#ifdef _WIN32
+	return mkdir(dir.c_str()) == 0 || errno == EEXIST;
+#else
+	return mkdir(dir.c_str(), 0775) == 0 || errno == EEXIST;
+#endif
+}
 
 path::path() {
-	const char *cfgfile;
-
-	cfgfile = DEFAULT_CONFIGFILE;
-	FILE *fp = fopen(cfgfile, "r");
-
-	if (!fp) {
-		cfgfile = "bloboats.dirs";
-		fp = fopen("bloboats.dirs", "r");
+	std::string base;
+	if (char *s = SDL_GetBasePath()) {
+		base = s;
+		SDL_free(s);
 	}
 
-	datadir=0;
-	privdir=0;
-
-	if (!fp) {
-		fprintf (stderr, "Couldn't open file \"%s\".\n", DEFAULT_CONFIGFILE);
-		fprintf (stderr, "Couldn't open file \"%s\".\n", "bloboats.dirs");
-		fprintf (stderr, "Exiting. Try doing 'make config'.\n");
-		exit(1);	
-
-	} else {
-
-		// parse the file
-
-#if DEBUG == 1
-		fprintf (stderr, "Config file parsed.\n");
+	const std::string places[] = {
+		base+"data", base+"../data", "data",
+#ifdef BLOBOATS_DATADIR
+		BLOBOATS_DATADIR,
 #endif
-
-		char s[1024];
-		char d1[24];
-		char d2[1020];
-
-		string p;
-
-		int linenum=0;
-
-		while (fgets(s, 1024, fp)) {
-			int type=0;
-	
-			if ( sscanf(s, "%s %s", d1, d2 ) == 2) {
-				if (strncmp(d1, "datadir", 7) == 0) {
-					type=1;
-				}
-				if (strncmp(d1, "privatedir", 10) == 0) {
-					type=2;
-				}
-
-				string envname;
-				bool done=false;
-				p="";
-
-				for (int i=0; !done; i++) {
-					if (d2[i]=='$') { // read variable
-						envname="";
-
-						while (1) {
-							i++;
-
-							if ( (d2[i]>='a' && d2[i]<='z') || (d2[i]>='A' && d2[i]<='Z') || d2[i]=='_') {
-								envname += d2[i];
-							} else {
-								p+=getenv(envname.c_str());
-								if (d2[i]=='\0') done=true;
-								else p+=d2[i];
-								break;
-							}
-						}
-
-					} else if (d2[i]=='~') p+=getenv("HOME");
-					else if (d2[i]=='\0') done=true;
-					else p+=d2[i];
-				}
-
-
-			} else {
-				fprintf (stderr, "Erroneous line: \"%s\":%d\n", cfgfile, linenum);
-			}
-	
-			if (type>0) {
-				if (d2) {
-					char *ps = new char[p.size()+1];
-					strncpy (ps, p.c_str(), p.size()+1);
-		
-					if (type==1) datadir = ps;
-					if (type==2) privdir = ps;
-
-#if DEBUG == 1
-					fprintf (stderr, "Type = %d. String: \"%s\"\n", type, ps);
-#endif
-
-				} else {
-					fprintf (stderr, "Error in config file. (%s)\n", cfgfile);
-					exit(1);
-				}
-			}
-
-			linenum++;
-	
-		} // while
-
-		fclose(fp);
-
-	} // else
-
-	if (!datadir) {
-#if DEBUG == 1
-		fprintf (stderr, "No datadir set. Assuming \"data\"\n");
-#endif
-		datadir = new char[5];
-		sprintf (datadir, "data");
+	};
+	for (const std::string &place : places) {
+		datadir = place;
+		if (exists(data("fonts/font.png"))) break;
 	}
 
-	if (!privdir) {
-#if DEBUG == 1
-		fprintf (stderr, "No privatedir set. Assuming \"private\"\n");
-#endif
-		privdir = new char[8];
-		sprintf (privdir, "private");
-	}
-
-}
-
-path::~path() {
-	delete[] datadir;
-	delete[] privdir;
-}
-
-char *path::data(char *s) {
-	if ( strlen(s) >= 1024 ) {
-		fprintf (stderr, "Error: In path::data(char *s), strlen(s) must be < 1024.\n");
-		exit(1);
-	}
-
-	sprintf (strtemp, "%s/%s", datadir, s);
-	return strtemp;
-}
-
-char *path::priv(char *s) {
-	if ( strlen(s) >= 1024 ) {
-		fprintf (stderr, "Error: In path::priv(char *s), strlen(s) must be < 1024.\n");
-		exit(1);
-	}
-
-	sprintf (strtemp, "%s/%s", privdir, s);
-	return strtemp;
-}
-
-
-bool path::copydir( char *from, char *to, int depth ) {
-
-#if DEBUG == 1
-	fprintf (stderr, "Recursing to directory \"%s\".\n", to);
-#endif
-
-	DIR *dir = opendir (from);
-	if (!dir) {
-#if DEBUG == 1
-		fprintf (stderr, "Couldn't open directory \"%s\".\n");
-#endif
-		return false;
-	}
-
-	if (depth >= 100) {
-#if DEBUG == 1
-		fprintf (stderr, "Recursing too deep. Exiting for safety reasons.\n");
-		fprintf (stderr, "Copying \"%s\" to \"%s\" failed.\n");
-#endif
-		closedir(dir);
-		return false;
-	}
-
-	while (1) {
-      dirent *p = readdir(dir);
-      if (p == NULL) break;
-
- 		if (strcmp(p->d_name, ".")!=0 && strcmp(p->d_name, "..")!=0 ) {
-
-#if DEBUG == 1
-			fprintf (stderr, "Read file: \"%s\" 1\n", p->d_name);
-#endif
-
-			char *frompath = new char[ strlen(from) + strlen(p->d_name) + 2 ];
-			char *topath = new char[ strlen(to) + strlen(p->d_name) + 2 ];
-
-			sprintf (frompath, "%s/%s", from, p->d_name);
-			sprintf (topath, "%s/%s", to, p->d_name);
-
-#if DEBUG == 1
-			fprintf (stderr, "frompath: \"%s\"\n", frompath);
-			fprintf (stderr, "topath: \"%s\"\n", topath);
-#endif
-
-			DIR *d = opendir( frompath ); // hax
-
-			if (d != NULL) {
-
-				// it's a directory
-				closedir(d);
-
-				// create directory to to-path
-
-
-#ifdef WIN32
-				if ( mkdir( topath ) != 0 ) {
+#ifdef __EMSCRIPTEN__
+	privdir = "/bloboats";
 #else
-				if ( mkdir( topath, 00775 ) != 0 ) {
+	const char *home = getenv("HOME");
+	if (home && *home) privdir = std::string(home)+"/.bloboats";
+	else if (char *s = SDL_GetPrefPath("", "bloboats")) {
+		privdir = s;
+		SDL_free(s);
+	} else privdir = "private";
 #endif
-					fprintf (stderr, "Couldn't create directory \"%s\". Critical.\n", topath);
-
-					delete[] frompath;
-					delete[] topath;
-					return false;
-				}
-			
-				// and copy the rest of the from-directory
-				copydir( frompath, topath, depth+1 );
-					
-			} else {
-				copyfile( frompath, topath );
-#if DEBUG == 1
-				fprintf (stderr, "Copied \"%s\" to \"%s\".\n", frompath, topath);
-#endif
-			}
-
-
-			delete[] topath;
-			delete[] frompath;
-		}
-
-	}
-
-	closedir(dir);
-
-	return true;
 }
 
-void path::copyfile(char *from, char *to) {
-   FILE *infile = fopen(from, "rb");
-   FILE *outfile = fopen(to, "wb");
+void path::prepare() {
+	if (!makedir(privdir) || !makedir(priv("ghost")) || !makedir(priv("records"))) {
+		fprintf (stderr, "Couldn't create directory \"%s\": %s\n", privdir.c_str(), strerror(errno));
+		exit(1);
+	}
+#ifdef __EMSCRIPTEN__
+	web_restore(privdir.c_str());
+#endif
+}
 
-   if (!infile) {
-      fprintf (stderr, "Couldn't open \"%s\" for reading! Critical!\n", from);
-      exit(1);
-   }
-   if (!outfile) {
-      fprintf (stderr, "Couldn't open \"%s\" for writing! Critical!\n", to);
-      exit(1);
-   }
+void path::saved(const std::string &s) const {
+#ifdef __EMSCRIPTEN__
+	web_keep(s.c_str(), priv(s).c_str());
+#else
+	(void)s;
+#endif
+}
 
-   // copy file
+void path::remove(const std::string &s) const {
+	::remove(priv(s).c_str());
+#ifdef __EMSCRIPTEN__
+	web_forget(s.c_str());
+#endif
+}
 
-   while(1) {
-      int q = fgetc(infile);
-      if (q==EOF) break;
-      fputc(q, outfile);
-   }
+bool path::exists(const std::string &file) const {
+	FILE *fp = fopen(file.c_str(), "rb");
+	if (fp) fclose(fp);
+	return fp != 0;
+}
 
-   fclose(outfile);
-   fclose(infile);
+bool path::copyfile(const std::string &from, const std::string &to) const {
+	FILE *infile = fopen(from.c_str(), "rb");
+	if (!infile) {
+		fprintf (stderr, "Couldn't open \"%s\" for reading!\n", from.c_str());
+		return false;
+	}
+	FILE *outfile = fopen(to.c_str(), "wb");
+	if (!outfile) {
+		fprintf (stderr, "Couldn't open \"%s\" for writing!\n", to.c_str());
+		fclose(infile);
+		return false;
+	}
+
+	char buf[4096];
+	size_t n;
+	while ( (n = fread(buf, 1, sizeof(buf), infile)) > 0) fwrite(buf, 1, n, outfile);
+
+	bool ok = !ferror(infile) && !ferror(outfile);
+	fclose(infile);
+	return fclose(outfile) == 0 && ok;
 }

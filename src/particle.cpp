@@ -19,12 +19,10 @@
 
 #include "particle.h"
 
-#define sign(x) ((x>0)-(x<0))
+#include <stdio.h>
+#include <stdlib.h>
 
-extern graphics Graphics;
-extern window Window;
-
-particle::particle(){
+particle::particle():mass(0),g(0),bfactor(0) {
 	alive=false;
 	onwall=0;
 	sticky=false;
@@ -55,28 +53,9 @@ void particle::act(double dt, wall **walls, int numwalls) {
 
 	onwall = 0;
 
-	double min_dist=100000;
-
-/*
-	wall **checktable = new wall*[numwalls]; // mark if we really won't hit.
-	int nearbywalls = 0;
-
-	for (int i=0; i<numwalls; i++) {
-		if ( (walls[i]->mp-p).abs2() <= walls[i]->r2+1 ) {
-			checktable[nearbywalls++] = walls[i];
-		}
-	}
-*/
-
-	wall **checktable = walls;
-	int nearbywalls = numwalls;
-
-
 	// check if we're gonna hit a wall
 
-	int nearestwall;
-
-	detectcollision (dt, p, v, checktable, nearbywalls, &nearestwall);
+	int nearestwall = detectcollision (dt, p, v, walls, numwalls);
 
 	if ( nearestwall < 0 ) {
 		/* no collision */
@@ -89,7 +68,7 @@ void particle::act(double dt, wall **walls, int numwalls) {
 
 	} else {
 		// collided to wall nearestwall.
-		wall *w = checktable[nearestwall];
+		wall *w = walls[nearestwall];
 
 		// Is the wall special?
 		if ( (w->type_ab != WALL_DEFAULT && w->type_ab != WALL_GROUND) ||
@@ -105,9 +84,6 @@ void particle::act(double dt, wall **walls, int numwalls) {
 			double VxAC = v.cross(w->ac);
 			double VxBC = v.cross(w->bc);
 
-			double VxAP = v.cross(AP);
-			double VxBP = v.cross(BP);
-
 			double ABxAP = w->ab.cross(AP);
 			double ACxAP = w->ac.cross(AP);
 			double BCxBP = w->bc.cross(BP);
@@ -119,35 +95,18 @@ void particle::act(double dt, wall **walls, int numwalls) {
 			double tAC=t_to_edge(AP, v, w->ac, ACxAP, VxAC);
 			double tBC=t_to_edge(BP, v, w->bc, BCxBP, VxBC);
 
-			vec nAP, nAB, nNORM;
-			double nVxAB, nABxAP;
+			vec nAB;
 			int ntype=0;
-			int test=0;
 
 			if (tAB <= tAC && tAB <= tBC) {
 				ntype = w->type_ab;
-				nAP = AP;
 				nAB = w->ab;
-				nNORM = vec(-nAB.y, nAB.x);
-				nNORM /= nNORM.abs();
-				nVxAB = VxAB;
-				nABxAP=ABxAP;
 			} else if (tAC <= tAB && tAC <= tBC) {
 				ntype = w->type_ac;
-				nAP = AP;
 				nAB = w->ac;
-				nNORM = vec(-nAB.y, nAB.x);
-				nNORM /= nNORM.abs();
-				nVxAB = VxAC;
-				nABxAP=ACxAP;
 			} else if (tBC <= tAB && tBC <= tAC) {
 				ntype = w->type_bc;
-				nAP = BP;
 				nAB = w->bc;
-				nNORM = vec(-nAB.y, nAB.x);
-				nNORM /= nNORM.abs();
-				nVxAB = VxBC;
-				nABxAP=BCxBP;
 			} else {
 				fprintf (stderr, "particle.cpp::act: fault in axioms of reals.\n");
 				return;
@@ -169,8 +128,7 @@ void particle::act(double dt, wall **walls, int numwalls) {
 					if (!onwall) {				
 						damage += (oldv-v).abs();
 					}
-					detectcollision (dt, p, v, checktable, nearbywalls, &test);
-					if (test<0) p+=v*dt;
+					if (detectcollision (dt, p, v, walls, numwalls) < 0) p+=v*dt;
 					onwall=true;
 				break;
 
@@ -192,35 +150,13 @@ void particle::act(double dt, wall **walls, int numwalls) {
 	// gravitation: delta_v =  delta_t * g;
 	v += vec(0,g)*dt;
 
-//	delete[] checktable; hox
-
 }
 
-void particle::display(double r, double g, double b) {
-/*	int x = (int)(screen->w*(p.x - centerx)/width) + screen->w/2;
-	int y = (int)(screen->h*(centery - p.y)/height) + screen->h/2;
-
-	if (x>=0 && x<screen->w && y>=0 && y<screen->h)
-		*((Uint32*)(screen->pixels)+x+y*screen->w)=color;
-*/
-
-/*
-	int x1 = x+(int)(screen->w*(v.x)/width);
-	int y1 = y+(int)(screen->h*(-v.y)/height);
-
-	Graphics.DrawLine(screen, 0xFF0000, x, y, x1, y1);
-*/
-}
-
-
-void particle::detectcollision (double dt, vec &p, vec &v, wall **walls, int numwalls, int *nearestwall) {
-	*nearestwall = -1;
+int particle::detectcollision (double dt, vec &p, vec &v, wall **walls, int numwalls) {
 	for (int i=0; i<numwalls; i++) {
-		if (detectcollision(dt, p, v, walls[i]) ) {
-			*nearestwall = i;
-			return;
-		}
+		if (detectcollision(dt, p, v, walls[i]) ) return i;
 	}
+	return -1;
 }
 
 int particle::detectcollision (double dt, vec &p, vec &v, wall *w) {

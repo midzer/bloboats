@@ -1,6 +1,6 @@
 /*
     Bloboats - a boat racing game by Blobtrox
-    Copyright (C) 2006, 2010  Markus "MakeGho" Kettunen
+    Copyright (C) 2006  Markus "MakeGho" Kettunen
 
     This program is free software; you can redistribute it and/or modify
     it under the terms of the GNU General Public License as published by
@@ -18,31 +18,34 @@
 */
 
 #include "SDL.h"
-#include "SDL_opengl.h"
 
-#include <unistd.h>
 #include <stdlib.h>
 #include <stdio.h>
+#include <string.h>
+#include <string>
+#include <vector>
 
-#ifdef __WIN32__
-#include <windows.h>
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+#include "web.h"
 #endif
 
 #include "keyboard.h"
 #include "window.h"
 #include "graphics.h"
-#include "mouse.h"
 #include "font.h"
 
 #include "menu.h"
+#include "race.h"
+#include "players.h"
 #include "config.h"
 #include "water.h"
 #include "sound.h"
 #include "path.h"
 #include "media.h"
+#include "screen.h"
 
 
-mouse Mouse;
 graphics Graphics;
 window Window;
 keyboard Keyboard;
@@ -50,6 +53,7 @@ config Config;
 path *Path;
 media Media;
 water Water;
+players Players;
 
 
 // this system uses metric system, positive y means upwards, positive x means right
@@ -58,191 +62,251 @@ water Water;
 font Font;
 font Font_bl; // no outline
 
-Uint32 flags = SDL_OPENGL;
+static std::vector<screen*> screens;
+static bool changed = false; // another screen is on top
+static bool quitting = false;
+static bool visible = true;
+
+static const int MAXCATCHUP = 100; // ms: slower computers get a slower game
+
+void openscreen(screen *s) {
+	screens.push_back(s);
+	changed = true;
+}
+
+void savesettings() {
+	Players.save();
+	Config.save();
+}
+
+static void handle(const SDL_Event &event) {
+	switch (event.type) {
+		case SDL_QUIT:
+#ifndef __EMSCRIPTEN__ // there, leaving the page is all it takes
+			quitting = true;
+#endif
+		break;
+		case SDL_KEYDOWN: {
+			SDL_Keycode key = event.key.keysym.sym;
+			if (event.key.repeat) break;
+#ifndef __EMSCRIPTEN__
+			if (key == SDLK_RETURN && (event.key.keysym.mod & KMOD_ALT)) {
+				Window.ToggleFullscreen();
+				break;
+			}
+			Keyboard.Event(key, true);
+			if (Keyboard.Hold(SDLK_ESCAPE) && Keyboard.Hold(SDLK_F10)) quitting = true;
+			else if (Keyboard.Hold(SDLK_ESCAPE) && Keyboard.Hold(SDLK_LCTRL)) Window.Iconify();
+#else
+			Keyboard.Event(key, true);
+#endif
+		} break;
+		case SDL_KEYUP:
+			Keyboard.Event(event.key.keysym.sym, false);
+		break;
+		case SDL_TEXTINPUT:
+			Keyboard.Text(event.text.text);
+		break;
+		case SDL_WINDOWEVENT:
+			switch (event.window.event) {
+				case SDL_WINDOWEVENT_SIZE_CHANGED:
+					Window.Resized();
+				break;
+				case SDL_WINDOWEVENT_FOCUS_LOST:
+					Keyboard.ReleaseAll();
+				break;
+				case SDL_WINDOWEVENT_MINIMIZED:
+				case SDL_WINDOWEVENT_HIDDEN:
+					visible = false;
+					if (!screens.empty()) screens.back()->hidden();
+				break;
+				case SDL_WINDOWEVENT_RESTORED:
+				case SDL_WINDOWEVENT_SHOWN:
+				case SDL_WINDOWEVENT_EXPOSED:
+					visible = true;
+				break;
+			}
+		break;
+	}
+}
+
+// Removes closed screens and tells the one on top. False if none is left.
+static bool settle() {
+	while (!screens.empty()) {
+		for (size_t i=screens.size(); i-- > 0; ) {
+			if (!screens[i]->closed) continue;
+			delete screens[i];
+			screens.erase(screens.begin()+i);
+			changed = true;
+		}
+		if (!changed) return true;
+		changed = false;
+		Keyboard.Forget(); // a key must not count in two screens
+		if (!screens.empty()) screens.back()->shown(); // which may close or open one
+	}
+	return false;
+}
+
+static void frame() {
+	static double time = 0; // ms not yet played
+	static Uint64 before = SDL_GetPerformanceCounter();
+
+	SDL_Event event;
+	while (SDL_PollEvent(&event)) handle(event);
+
+	Uint64 now = SDL_GetPerformanceCounter();
+	time += (now-before)*1000.0/SDL_GetPerformanceFrequency();
+	before = now;
+	if (time > MAXCATCHUP) time = MAXCATCHUP;
+
+	screen *top = screens.back();
+
+	// Without a speed limit, races run a hundred steps between two pictures.
+	if (Config.nolimit && top->interval() < 10) time = 100*top->interval();
+
+	while (!quitting && time >= top->interval()) {
+		time -= top->interval();
+		Keyboard.Tick(top->interval());
+		top->tick();
+		if (!settle()) {
+			quitting = true;
+			return;
+		}
+		if (screens.back() != top) {
+			top = screens.back();
+			time = 0;
+		}
+	}
+	if (quitting) return;
+
+#ifdef __EMSCRIPTEN__
+	web_touchkeys(top->touchkeys());
+#endif
+
+#ifndef __EMSCRIPTEN__
+	Window.Update();
+#endif
+
+	if (visible) {
+		top->draw();
+		Window.Swap();
+	}
+
+#ifndef __EMSCRIPTEN__
+	if (!visible) SDL_Delay(20);
+	else if (!Window.vsync && !Config.nolimit) SDL_Delay(5);
+#endif
+}
+
+static void finish() {
+	savesettings();
+	while (!screens.empty()) {
+		delete screens.back();
+		screens.pop_back();
+	}
+	Media.FreeStuff();
+	sound::Stop();
+	Window.CloseWindow();
+	SDL_Quit();
+}
+
+static void usage() {
+	printf("Bloboats\n");
+	printf("By Markus Kettunen <makegho@blobtrox.net>\n");
+	printf("\n");
+	printf("See file \"copying.txt\" for license.\n");
+	printf("\n");
+	printf("Usage: bloboats [flags] [replay file]\n");
+	printf("\n");
+	printf("Possible flags:\n");
+	printf("  --nosound disables sounds\n");
+	printf("  --sound enables sounds\n");
+	printf("  --windowed or -w enables windowed mode\n");
+	printf("  --fullscreen or -f enables fullscreen mode\n");
+	printf("  --resolution=NxM changes resolution to NxM\n");
+	printf("  --nolimit disables some speed limitations\n");
+	printf("  --help prints this help\n");
+}
 
 int main(int argc, char *argv[]) {
 
-	printf("Bloboats version 1.0.2, Copyright (C) 2006, 2010 Markus Kettunen\n");
+	printf("Bloboats version 1.1.0, Copyright (C) 2006, 2010 Markus Kettunen\n");
 	printf("Bloboats comes with ABSOLUTELY NO WARRANTY; for details check\n");
 	printf("file \"copying.txt\".\n");
 	printf("This is free software, and you are welcome to redistribute it\n");
 	printf("under certain conditions; check file \"copying.txt\" for details.\n");
 	printf("\n");
 
-	if (SDL_Init(SDL_INIT_VIDEO)==-1) {
-		fprintf (stderr, "Couldn't init SDL: %s\n", SDL_GetError());
-		exit(1);
-	}
-
-	atexit(SDL_Quit);
-
-/*	// On Windows, chdir to binary dir
-#ifdef __WIN32__
-	char binbuf[200];
-	if (!GetModuleFileName( NULL, binbuf, 200 ) ) {
-		fprintf (stderr, "GetModuleFileName failed (%d). \n", (int)GetLastError() );
-	}
-	// cut until get the last '\' :-P
-	for (int i = strlen(binbuf)-1; i>=0; i--) {
-		if (binbuf[i]=='\\' || binbuf[i]=='/') break;
-		binbuf[i] = '\0';
-	}
-	chdir(binbuf);
-#endif
-*/
-
-
 	// config directories
-	Path = new path();
-
+	static path thepath;
+	Path = &thepath;
+	Path->prepare();
 
 	Config.load();
 
-	char *replay = 0;
+	std::string replay;
 
-	int reswidth=0, resheight=0;
-	bool manualres=false;
+	for (int i=1; i<argc; i++) {
+		std::string arg = argv[i];
 
-	if (argc >= 2) {
-		for (int i=1; i<argc; i++) {
-			if (strcmp(argv[i], "--nosound")==0) {
-				Config.sounds=0;
-			} else
-			if (strcmp(argv[i], "--sound")==0) {
-				Config.sounds=1;
-			} else
-			if (strcmp(argv[i], "--fullscreen")==0 || strcmp(argv[i], "-f")==0) {
-				Config.fullscreen = 1;
-			} else
-			if (strcmp(argv[i], "--windowed")==0 || strcmp(argv[i], "-w")==0) {
-				Config.fullscreen = 0;
-			} else
-			if (strcmp(argv[i], "--nolimit")==0) {
-				Config.nolimit=true;
-			} else
-			if (strncmp(argv[i], "--resolution=", 13)==0) {
-				if ( sscanf(argv[i], "--resolution=%dx%d", &reswidth, &resheight)
-					!= 2 )
-				{
-					printf ("Resolution flag takes two integer parameters: --resolutiuon=NxM\n");
-					printf ("Example: --resolution=1280x800\n");
-					exit(1);
-				}
-				if (reswidth <= 0 || resheight <= 0)
-				{
-					printf ("Incorrect resolution.\n");
-					exit(1);
-				}
-				manualres=true;
-
-			} else
-			if (strcmp(argv[i], "--help")==0 || strcmp(argv[i], "-h")==0 ||
-				strcmp(argv[i], "-?")==0 || strcmp(argv[i], "?")==0 ||
-				strcmp(argv[i], "/?")==0 || strcmp(argv[i], "/h")==0)
-			{
-				printf("Bloboats\n");
-				printf("By Markus Kettunen <makegho@blobtrox.net>\n");
-				printf("\n");
-				printf("See file \"copying.txt\" for license.\n");
-				printf("\n");
-				printf("Possible flags:\n");
-				printf("  --nosound disables sounds\n");
-				printf("  --sound enables sounds\n");
-				printf("  --windowed or -w enables windowed mode\n");
-				printf("  --fullscreen or -f enables fullscreen mode\n");
-				printf("  --resolution=NxM changes resolution to NxM\n");
-				printf("  --nolimit disables some speed limitations\n");
-				printf("  --help prints this help\n");
-
-				return 0;
-			} else {
-				// Test existence
-				FILE *fp = fopen(argv[i], "rb");
-				if (!fp) {
-					fprintf (stderr, "Couldn't open file \"%s\". Critical.\n", argv[i]);
-					exit(1);
-				}
-				fclose(fp);
-
-				delete[] replay;
-				replay = new char[strlen(argv[i])+1];
-				strcpy(replay, argv[i]);
-
+		if (arg == "--nosound") Config.sounds = false;
+		else if (arg == "--sound") Config.sounds = true;
+		else if (arg == "--fullscreen" || arg == "-f") Config.fullscreen = true;
+		else if (arg == "--windowed" || arg == "-w") Config.fullscreen = false;
+		else if (arg == "--nolimit") Config.nolimit = true;
+		else if (arg.compare(0, 13, "--resolution=") == 0) {
+			int w, h;
+			if (sscanf(arg.c_str(), "--resolution=%dx%d", &w, &h) != 2 || w <= 0 || h <= 0 || w > 65535 || h > 65535) {
+				fprintf (stderr, "Resolution flag takes two integer parameters: --resolution=NxM\n");
+				fprintf (stderr, "Example: --resolution=1280x800\n");
+				return 1;
 			}
+			Config.reswidth = w;
+			Config.resheight = h;
+		}
+		else if (arg == "--help" || arg == "-h" || arg == "-?" || arg == "?" || arg == "/?" || arg == "/h") {
+			usage();
+			return 0;
+		}
+		else if (Path->exists(arg)) replay = arg;
+		else {
+			fprintf (stderr, "Couldn't open file \"%s\". Critical.\n", argv[i]);
+			return 1;
 		}
 	}
 
-	// Start sound system
-#if SOUND == 1
-	if (Config.sounds) {
-		sound::Start();
-		Media.LoadStuff();
-		sound::SetChannels(16);
-	}
-#endif
-
-
-	if (Config.fullscreen) flags |= SDL_FULLSCREEN;
-
-	SDL_Surface *s = NULL;
-
-	if (!manualres) {
-	    s = Window.OpenWindow(Config.reswidth, Config.resheight, 32, flags);
-	} else {
-		s = Window.OpenWindow(reswidth, resheight, 32, flags);
+	if (SDL_Init(SDL_INIT_VIDEO) != 0) {
+		fprintf (stderr, "Couldn't init SDL: %s\n", SDL_GetError());
+		return 1;
 	}
 
-	if (!s) {
+	if (!Window.OpenWindow()) {
 		fprintf (stderr, "Couldn't set screen mode: %s\n", SDL_GetError());
-		exit(1);
+		SDL_Quit();
+		return 1;
 	}
+	SDL_StopTextInput(); // only while entering names
 
-	SDL_Surface *icon = Graphics.LoadPicture( Path->data("images/icon.png") );
-	SDL_WM_SetIcon(icon, NULL);
+	if (Config.sounds && sound::Start()) Media.LoadStuff();
 
-
-	SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
-
-	int doublebuffer;
-	SDL_GL_GetAttribute(SDL_GL_DOUBLEBUFFER, &doublebuffer);
-	if (doublebuffer != 1) {
-		fprintf (stderr, "No double buffer support!\n");
-		exit(1);
-	}
-
-
-	// done graphics initialization
-
-	SDL_EnableUNICODE(1);
-
-	// fonts
 	Font.Initialize(FONT_BIG);
 	Font_bl.Initialize(FONT_BL);
 
-	Keyboard.ResetAll();
+	Players.load();
 
-	Window.SetTitle("Bloboats", "Bloboats");
+	if (!replay.empty()) openscreen(newreplay(replay));
+	else openscreen(newmainmenu());
 
-	if (replay) { // replay
-		menu Menu;
-		Menu.loadtimes_public(); // parses level names
-		Menu.simulate(0, replay);
-	} else {
-		menu Menu;
-		Menu.mainmenu();
-		Config.save();
-	}
-
-#if SOUND == 1
-	if (Config.sounds) {
-		Media.FreeStuff();
-		sound::Stop();
-	}
+	if (settle()) {
+#ifdef __EMSCRIPTEN__
+		web_start();
+		emscripten_set_main_loop(frame, 0, 0);
+		return 0;
+#else
+		while (!quitting) frame();
 #endif
+	}
 
-	SDL_FreeSurface (icon);
-
-	delete Path;
-	delete[] replay;
-
+	finish();
+	return 0;
 }

@@ -17,5 +17,14 @@
     51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
 */
 
-#include "connection.h"
+#ifndef _GL_H_
+#define _GL_H_
 
+// OpenGL 2.1, or the same functions on top of OpenGL ES 2.0 / WebGL 1
+#ifdef BLOBOATS_GLES2
+#include "gles2_shim.h"
+#else
+#include "SDL_opengl.h"
+#endif
+
+#endif

@@ -20,41 +20,27 @@
 #ifndef _PATH_H_
 #define _PATH_H_
 
-#include "compiling_settings.h"
-
-#ifdef WIN32
-#ifndef DEFAULT_CONFIGFILE
-#define DEFAULT_CONFIGFILE "./bloboats.dirs"
-#endif
-#else
-#ifndef DEFAULT_CONFIGFILE
-#define DEFAULT_CONFIGFILE "/etc/bloboats.dirs"
-#endif
-#endif
-
-#include <string.h>
-#include <stdlib.h>
-#include <stdio.h>
-
-#define MAXDEPTH 100
-
+#include <string>
 
 class path {
 public:
-	path();
-	~path();
+	path(); // finds the data
 
-	char *data(char *s);
-	char *priv(char *s);
+	void prepare(); // creates the directory for saved files; exits if it can't
 
-	bool copydir(char *from, char *to, int depth);
-	void copyfile(char *from, char *to);
+	std::string data(const std::string &s) const { return datadir+"/"+s; }
+	std::string priv(const std::string &s) const { return privdir+"/"+s; }
 
-	char strtemp[2048];
+	// To be called after writing or deleting a file in privdir. The browser
+	// version also keeps those files in the browser's local storage.
+	void saved(const std::string &s) const;
+	void remove(const std::string &s) const;
 
-	char *datadir;
-	char *privdir;
+	bool exists(const std::string &file) const;
+	bool copyfile(const std::string &from, const std::string &to) const;
 
+	std::string datadir;
+	std::string privdir;
 };
 
 #endif

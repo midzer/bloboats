@@ -20,23 +20,9 @@
 #ifndef _CONFIG_H_
 #define _CONFIG_H_
 
-#include <stdlib.h>
-#include <stdio.h>
-#include <string.h>
-
-#include "compat.h"
-
 #include "SDL.h"
 
-enum KEY { KEY_THRUST, KEY_REVERSE, KEY_CCW, KEY_CW, KEY_JUMP, KEY_TURN, KEY_ZOOMIN, KEY_ZOOMOUT, KEY_PAUSE };
-//#define KEY_THRUST 0
-//#define KEY_REVERSE 1
-//#define KEY_CCW 2
-//#define KEY_CW 3
-//#define KEY_JUMP 4
-//#define KEY_TURN 5
-//#define KEY_ZOOMIN 6
-//#define KEY_ZOOMOUT 7
+enum KEY { KEY_THRUST, KEY_REVERSE, KEY_CCW, KEY_CW, KEY_JUMP, KEY_TURN, KEY_ZOOMIN, KEY_ZOOMOUT, KEY_PAUSE, KEYS };
 
 const Uint32 ALL_TUX = (1<<3)|(1<<7)|(1<<11)|(1<<13)|(1<<16)|(1<<17);
 
@@ -50,34 +36,30 @@ public:
 	void load();
 	void save();
 
-	unsigned int reswidth;
-	unsigned int resheight;
+	int reswidth = 0; // 0: that of the desktop
+	int resheight = 0;
 
-	int decoration;
-	bool showghost;
+	int decoration = DEC_FULL;
+	bool showghost = true;
 
-	int currentplayer;
-	bool sounds;
-	int music;
+	int currentplayer = -1;
+	bool sounds = true;
+	int music = 0;
 
-	Uint16 keys[9];
+	SDL_Keycode keys[KEYS];
 
-	float zoomlevel;
-	Uint32 newtimes;
+	float zoomlevel = 1.0;
+	Uint32 newtimes = 0;
 
-	Uint32 tux;
+	int soundvol = 10;
+	int musicvol = 6;
 
-	int soundvol;
-	int musicvol;
+	bool fullscreen = true;
 
-	bool fullscreen;
+	int fps = 0;
 
-	int fps;
-
-	bool nolimit;
+	bool nolimit = false;
 
 };
-
-
 
 #endif

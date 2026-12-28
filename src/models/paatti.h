@@ -31,8 +31,7 @@ const int paatti_tp[PAATTI_TOUCHPOINTS]={0,1,2,4,6,12,15,18,19,20,24,28,27,26,25
 
 class paatti : public model {
 public:
-	paatti(double cx, double cy, double angle, double scale, char *tex);
-	~paatti();
+	paatti(double cx, double cy, double angle, double scale, const char *tex);
 
 	void update(double dt);
 

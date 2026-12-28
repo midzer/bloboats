@@ -103,7 +103,7 @@ int tx[36][6]={
 broken::broken(model *paat) : model(1500),
 a_bend(0), a_stretch(0), a_strive(0), striven(false) { // hardness
 	if (!loadmodel( "models/broken.mdl" , 0.0, 0.0, 0.0, 1.0, 100.0, -400.0) ) {
-		fprintf (stderr, "Couldn't interpret \"%s\"! Critical!\n", Path->data("models/broken.mdl") );
+		fprintf (stderr, "Couldn't interpret \"%s\"! Critical!\n", Path->data("models/broken.mdl").c_str() );
 		exit(1);
 	}
 
@@ -111,7 +111,6 @@ a_bend(0), a_stretch(0), a_strive(0), striven(false) { // hardness
 	minhardness=800;
 	maxhardness=800;
 
-	int i=1;
 
 	vec mp = paat->midpoint();
 
@@ -128,7 +127,7 @@ a_bend(0), a_stretch(0), a_strive(0), striven(false) { // hardness
 	texID = paat->texID;
 
 	for (int i=0; i<36; i++) {
-		t[i] = model_tex(texID, broken_tc[broken_tx[i][3]]/512.0, broken_tc[broken_tx[i][4]]/512.0,
+		t[i] = model_tex(broken_tc[broken_tx[i][3]]/512.0, broken_tc[broken_tx[i][4]]/512.0,
 					broken_tc[broken_tx[i][5]]/512.0, &p[broken_tx[i][0]], &p[broken_tx[i][1]], &p[broken_tx[i][2]] );
 	}
 
@@ -141,11 +140,6 @@ a_bend(0), a_stretch(0), a_strive(0), striven(false) { // hardness
 
 	radius = 50.0;
 }
-
-broken::~broken() {
-	Graphics.deletetexture(texID);
-}
-
 
 void broken::bendleft(double dt) {
 }

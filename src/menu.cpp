@@ -18,3177 +18,84 @@
 */
 
 #include "menu.h"
-#include "sound.h"
-#include "media.h"
-#include "path.h"
-#include "menutext.h"
-#include "compat.h"
-#include "handler.h"
-#include "condition.h"
-#include "models/canvas.h"
 
 #include <math.h>
+#include <stdlib.h>
 #include <dirent.h>
-#include <sys/stat.h>
-#include <sys/types.h>
-
-#include "compiling_settings.h"
-
-#include <iostream>
-#include <vector>
+#include <algorithm>
+#include <functional>
+#include <memory>
 #include <string>
+#include <vector>
 
-#define RECORDVERSION 4
+#include "SDL.h"
 
+#include "config.h"
+#include "font.h"
+#include "game.h"
+#include "graphics.h"
+#include "keyboard.h"
+#include "media.h"
+#include "menutext.h"
+#include "path.h"
+#include "players.h"
+#include "race.h"
+#include "sound.h"
+#include "window.h"
+#include "models/canvas.h"
+
+#ifdef __EMSCRIPTEN__
+#include "web.h"
+#endif
+
+using std::string;
 using std::vector;
 
 extern path *Path;
 extern media Media;
+extern graphics Graphics;
+extern window Window;
+extern keyboard Keyboard;
+extern font Font;
+extern config Config;
+extern players Players;
 
-Uint32 menu_level;
+// ---------------------------------------------------------------------------
+// What all menus share
 
-menu::menu() {
-	blobcanvas=0;
-	cheatmode=false;
+static void playselect() {
+	sound::PlayChunk(-1, Media.menuselect, 0);
 }
 
-menu::~menu() {
-	delete blobcanvas;
+static void playenter() {
+	sound::PlayChunk(-1, Media.menuenter, 0);
 }
 
-void menu::mainmenu() {
-	// Play music and set volumes
-	if (Config.music < 0 || Config.music >= NUM_MUSIC) Config.music = 0;
-	sound::FadeInMusic_select(Media.music[Config.music], -1, 500);
-	sound::FadeInMusic();
-	sound::MusicVolume( (int)(12.8*Config.musicvol) );
-	sound::SoundVolume( (int)(12.8*Config.soundvol) );
-
-
-	// hide cursor
-	Mouse.ShowCursor(false);
-
-	// background color, though only visible when in no-decoration mode
-	glClearColor(0.225, 0.225, 0.625, 1.00);
-
-	// bloboats canvas
-
-	blobcanvas = new canvas( vec(-10.0, 25.0), 30.0, 30.0*0.43, 15, 15, "images/bloboats.png" );
-
-	message=0;
-	lastrecord=false;
-
-	// Initialize: players
-
-	// check for private directory
-
-	DIR *testdir = opendir( Path->privdir );
-	if (testdir) {
-		closedir (testdir); // exists and is readable;
-	} else {
-		// doesn't exist - let's create it
-#ifdef WIN32
-		if (mkdir( Path->privdir ) != 0 ) {
-#else
-		if (mkdir( Path->privdir, 00775 ) != 0 ) {
-#endif
-
-			fprintf (stderr, "Couldn't create directory \"%s\". Critical.\n", Path->privdir);
-			exit(1);
-		}
-		if (! Path->copydir( Path->data("defaults/private"), Path->privdir, 0) ) {
-			fprintf (stderr, "Can't copy defaults to private directory.\n");
-			fprintf (stderr, "Check \"%s\".\n", DEFAULT_CONFIGFILE);
-			exit(1);
-		}
-
-	}
-
-#if DEBUG == 1
-	fprintf (stderr, "Loading player data.\n");
-#endif
-
-	FILE *fp = fopen( Path->priv("players.dat") , "r");
-	if (fp) {
-
-		for (int i=0; i<6; i++) {
-			char nick[200];
-			char str[200];
-			Uint32 tuxfound=0;
-			bool used=false;
-
-			if (fgets(nick, NICK_MAXLEN+2, fp)) {
-				if (nick && strlen(nick)>1 ) {
-					nick[strlen(nick)-1]='\0';
-					used=true;
-					Player[i].setnick(nick);
-					Player[i].inuse=true;
-
-#if DEBUG == 1
-					fprintf (stderr, "nick: \"%s\"\n", nick);
-#endif
-				} else {
-					Player[i].setnick("");
-
-					if (Config.currentplayer == i) Config.currentplayer=-1;
-				}
-
-			} else {
-				Player[i].setnick("");
-
-#if DEBUG == 1
-				fprintf (stderr, "i=%d, curplr=%d\n", i, Config.currentplayer);
-#endif
-				if (Config.currentplayer == i) Config.currentplayer=-1;
-			}
-
-			if (fgets(str, 200, fp) ) {
-				if (sscanf(str, "%d", &tuxfound)==1) {
-					if (used) Player[i].tuxfound = SWAP32(tuxfound);
-					else Player[i].tuxfound = 0;
-				}
-			}
-
-			for (int lev=0; lev<MAXLEVELS; lev++) {
-				for (int num=0; num<10; num++) {
-					float f=0.0;
-					if (fgets(str, 200, fp)) {
-						if (sscanf(str, "%f\n", &f)==1) {
-							if (used) Player[i].times[lev][num]=f;
-							else Player[i].times[lev][num]=0.0;
-						}
-
-					}
-				}
-			}
-		}
-
-		fclose(fp);
-
-	} else {
-		Config.currentplayer = -1;
-	}
-
-
-	// initialize: levels
-
-	loadtimes_public();
-
-	// done highscores
-
-
-	// Load rank times
-
-	for (int i=0; i<levelcount; i++) {
-		char levpath[1200];
-		sprintf (levpath, "%s/levels/meri%d.hsc", Path->datadir, i);
-		FILE *fp = fopen(levpath, "r");
-
-		if (fp) {
-			if (fscanf(fp, "%f %f", &rank_times[i][0], &rank_times[i][1]) != 2) {
-				fprintf (stderr, "Couldn't get rank times from file \"%s\"\n", levpath);
-				rank_times[i][0]=0.0;
-				rank_times[i][1]=0.0;
-			}
-			fclose(fp);
-		} else {
-			fprintf (stderr, "Couldn't open file \"%s\".\n", levpath);
-			rank_times[i][0]=0.0;
-			rank_times[i][1]=0.0;
-		}
-	}
-
-
-	// End of Load rank times
-
-	// End of initialization
-
-
-	menutext item[6]={ menutext("PLAY GAME"), menutext("SELECT PLAYER"), menutext("VIEW RECORDS"), menutext("SCOREBOARD"),
-								menutext("OPTIONS"),menutext("QUIT") };
-
-	int selection=0;
-
-	for (int i=0; i<6; i++) {
-		item[i].sel = exp(-2.5*(float)abs(selection-i));
-		item[i].target = item[i].sel;
-	}
-
-	Uint32 stime = SDL_GetTicks();
-	Uint32 nextframe = stime;
-
-	bool ready=false;
-
-	canvt=0;
-	canvalpha=0.0;
-
-	focuscanvas();
-
-	bool drawn=false;
-
-// Start of menu code
-	while (!ready) {
-		Keyboard.HandleInterrupts();
-		SDL_Delay(1);
-
-		while (SDL_GetTicks() >= nextframe) {
-			nextframe += 10;
-			drawn=false;
-
-			canvasphys();
-
-
-
-			if (Keyboard.Pressed(SDLK_UP) && !Keyboard.Pressed(SDLK_DOWN) ) {
-				sound::PlayChunk(-1, Media.menuselect, 0);
-				selection--;
-				if (selection < 0) selection += 6;
-			}
-			if (Keyboard.Pressed(SDLK_DOWN) && !Keyboard.Pressed(SDLK_UP) ) {
-				sound::PlayChunk(-1, Media.menuselect, 0);
-				selection++;
-				if (selection > 5) selection -= 6;
-			}
-
-			for (int i=0; i<6; i++) item[i].target = exp(-2.5*(float)abs(selection-i));
-			for (int i=0; i<6; i++) item[i].act();
-
-			if (Keyboard.Pressed(SDLK_RETURN)) {
-				sound::PlayChunk(-1, Media.menuenter, 0);
-				switch(selection) {
-					case 0: // play game
-						if (Config.currentplayer<0) {
-							if (selectplayer() && Config.currentplayer>=0 ) playgame();
-						} else {
-							playgame();
-						}
-
-						for (int i=0; i<6; i++) item[i].sel = exp(-2.5*(float)abs(selection-i));
-						for (int i=0; i<6; i++) item[i].target = item[i].sel;
-
-						nextframe=SDL_GetTicks()+10;
-					break;
-					case 1: // select player
-						selectplayer();
-
-						for (int i=0; i<6; i++) item[i].sel = exp(-2.5*(float)abs(selection-i));
-						for (int i=0; i<6; i++) item[i].target = item[i].sel;
-
-						nextframe=SDL_GetTicks()+10;
-					break;
-					case 2: // view replay
-//						viewreplay();
-//						loadrecord();
-						viewrecordlist();
-
-						for (int i=0; i<6; i++) item[i].sel = exp(-2.5*(float)abs(selection-i));
-						for (int i=0; i<6; i++) item[i].target = item[i].sel;
-
-						nextframe=SDL_GetTicks()+10;
-					break;
-					case 3: // scoreboard
-						allhigh();
-
-						for (int i=0; i<6; i++) item[i].sel = exp(-2.5*(float)abs(selection-i));
-						for (int i=0; i<6; i++) item[i].target = item[i].sel;
-
-						nextframe=SDL_GetTicks()+10;
-					break;
-					case 4: // options
-						options();
-
-						for (int i=0; i<6; i++) item[i].sel = exp(-2.5*(float)abs(selection-i));
-						for (int i=0; i<6; i++) item[i].target = item[i].sel;
-
-						nextframe=SDL_GetTicks()+10;
-					break;
-					case 5: // quit
-						ready = quit(false);
-
-						for (int i=0; i<6; i++) item[i].sel = exp(-2.5*(float)abs(selection-i));
-						for (int i=0; i<6; i++) item[i].target = item[i].sel;
-
-						nextframe=SDL_GetTicks()+10;
-					break;
-					default:
-					break;
-				}
-			}
-
-			if (Keyboard.Pressed(SDLK_ESCAPE)) {
-				sound::PlayChunk(-1, Media.menuenter, 0);
-				ready = quit(true);
-				nextframe=SDL_GetTicks()+10;
-			}
-
-		} // if
-
-		Graphics.clear();
-
-
-//		glEnable(GL_BLEND);
-//		glBlendFunc(GL_SRC_ALPHA, GL_ADD);
-
-//		glColor4f(0.0, 0.0, 0.0, 0.1);
-
-//		blobcanvas->display();
-
-		if (!drawn) {
-			drawn=true;
-
-			drawcanvas();
-
-			float y =  Window.height/2.0-60.0;
-			for (int i=0; i<6; i++) {
-				item[i].display(y);
-				y+=45;
-			}
-
-			glFinish();
-			SDL_GL_SwapBuffers();
-
-		} else SDL_Delay(1);
-
-	} // while
-
-
-	// save highscores
-	savetimes_player();
-//	savetimes_public();
-
-	sound::FadeOutMusic(200);
-	SDL_Delay(200);
-
+void selectmusic(int i) {
+	if (i<0 || i >= NUM_MUSIC || Config.music == i) return;
+	Config.music = i;
+	Media.PlayMusic(i);
 }
 
-void menu::options() {
-	const int items = 7;
-	menutext item[items]={ menutext("*OPTIONS"), menutext("RESOLUTION"), menutext("SHOW GHOST"),
-		menutext("DECORATION"), menutext("CONTROLS"), menutext("SOUND OPTIONS"),/* menutext("UPLOAD SCORES"), */menutext("BACK") };
+enum colour { GREEN, YELLOW, RED, GREY, WHITE };
 
-	int selection=1;
-
-	for (int i=1; i<items; i++) {
-		item[i].sel = exp(-2.5*(float)abs(selection-i));
-		item[i].target = item[i].sel;
-	}
-
-	Uint32 stime = SDL_GetTicks();
-	Uint32 nextframe = stime + 10;
-
-	bool ready=false;
-
-	bool drawn=false;
-
-	while (!ready) {
-		Keyboard.HandleInterrupts();
-		SDL_Delay(1);
-
-		while (SDL_GetTicks() > nextframe) {
-			nextframe += 10;
-			drawn=false;
-
-			canvasphys();
-
-			if (Keyboard.Pressed(SDLK_UP) && !Keyboard.Pressed(SDLK_DOWN) ) {
-				sound::PlayChunk(-1, Media.menuselect, 0);
-				selection--;
-				if (selection < 1) selection += items-1;
-			}
-			if (Keyboard.Pressed(SDLK_DOWN) && !Keyboard.Pressed(SDLK_UP) ) {
-				sound::PlayChunk(-1, Media.menuselect, 0);
-				selection++;
-				if (selection >= items) selection -= items-1;
-			}
-
-			for (int i=1; i<items; i++) item[i].target = exp(-2.5*(float)abs(selection-i));
-			for (int i=1; i<items; i++) item[i].act();
-
-			if (Keyboard.Pressed(SDLK_RETURN)) {
-				sound::PlayChunk(-1, Media.menuenter, 0);
-
-				int s=-1;
-
-				switch(selection) {
-					case 1: // resolution
-						resolution();
-						for (int i=1; i<items; i++) item[i].sel = exp(-2.5*(float)abs(selection-i));
-						for (int i=1; i<items; i++) item[i].target = item[i].sel;
-						nextframe=SDL_GetTicks()+10;
-					break;
-					case 2: // show ghost
-						s = state("*SHOW GHOST?", Config.showghost);
-						if (s==1) Config.showghost=true;
-						else if (s==0) Config.showghost=false;
-
-						for (int i=1; i<items; i++) item[i].sel = exp(-2.5*(float)abs(selection-i));
-						for (int i=1; i<items; i++) item[i].target = item[i].sel;
-						nextframe=SDL_GetTicks()+10;
-					break;
-					case 3: // decoration
-						decoration();
-						for (int i=1; i<items; i++) item[i].sel = exp(-2.5*(float)abs(selection-i));
-						for (int i=1; i<items; i++) item[i].target = item[i].sel;
-						nextframe=SDL_GetTicks()+10;
-					break;
-					case 4: // controls
-						controls();
-						for (int i=1; i<items; i++) item[i].sel = exp(-2.5*(float)abs(selection-i));
-						for (int i=1; i<items; i++) item[i].target = item[i].sel;
-						nextframe=SDL_GetTicks()+10;
-					break;
-					case 5: // sounds options
-						soundoptions();
-						for (int i=1; i<items; i++) item[i].sel = exp(-2.5*(float)abs(selection-i));
-						for (int i=1; i<items; i++) item[i].target = item[i].sel;
-						nextframe=SDL_GetTicks()+10;
-					break;
-					/*case 6: // update network scores
-						netscores();
-						for (int i=1; i<items; i++) item[i].sel = exp(-2.5*(float)abs(selection-i));
-						for (int i=1; i<items; i++) item[i].target = item[i].sel;
-						nextframe=SDL_GetTicks()+10;
-					break;*/
-					case 6: // back
-						return;
-					break;
-					default:
-					break;
-				}
-			}
-			if (Keyboard.Pressed(SDLK_ESCAPE)) {
-				sound::PlayChunk(-1, Media.menuenter, 0);
-				return;
-			}
-
-
-		} // if
-
-
-		if (!drawn) {
-			drawn=true;
-
-			Graphics.clear();
-
-			drawcanvas();
-
-			float y = Window.height/2.0-142.5;
-			for (int i=0; i<items; i++) {
-				item[i].display(y);
-				y+=45;
-			}
-
-			glFinish();
-			SDL_GL_SwapBuffers();
-		} else SDL_Delay(1);
-
-	}
+static void setcolour(int c) {
+	static const float rgb[][3] = {{0.6,1.0,0.6}, {1.0,1.0,0.6}, {1.0,0.6,0.6}, {0.6,0.6,0.6}, {1.0,1.0,1.0}};
+	glColor4f(rgb[c][0], rgb[c][1], rgb[c][2], 1.0);
 }
 
-
-
-bool menu::quit(bool escquits) {
-	menutext item[3]={ menutext("*QUIT?"), menutext("YES"), menutext("NO") };
-
-	int selection=1;
-
-	for (int i=1; i<3; i++) {
-		item[i].sel = exp(-2.5*(float)abs(selection-i));
-		item[i].target = item[i].sel;
-	}
-
-	Uint32 stime = SDL_GetTicks();
-	Uint32 nextframe = stime + 10;
-
-	bool ready=false;
-	bool drawn=false;
-
-	while (!ready) {
-		Keyboard.HandleInterrupts();
-		SDL_Delay(1);
-
-		while (SDL_GetTicks() > nextframe) {
-			nextframe += 10;
-			drawn=false;
-
-			canvasphys();
-
-			if (Keyboard.Pressed(SDLK_UP) && !Keyboard.Pressed(SDLK_DOWN) ) {
-				sound::PlayChunk(-1, Media.menuselect, 0);
-				selection--;
-				if (selection < 1) selection += 2;
-			}
-			if (Keyboard.Pressed(SDLK_DOWN) && !Keyboard.Pressed(SDLK_UP) ) {
-				sound::PlayChunk(-1, Media.menuselect, 0);
-				selection++;
-				if (selection > 2) selection -= 2;
-			}
-
-			for (int i=1; i<3; i++) item[i].target = exp(-2.5*(float)abs(selection-i));
-			for (int i=1; i<3; i++) item[i].act();
-
-			if (Keyboard.Pressed(SDLK_RETURN)) {
-				sound::PlayChunk(-1, Media.menuenter, 0);
-				switch(selection) {
-					case 1: // yes
-						return true;
-					break;
-					case 2: // no
-						return false;
-					break;
-					default:
-					break;
-				}
-			}
-
-			if (Keyboard.Pressed(SDLK_y) ) {
-				sound::PlayChunk(-1, Media.menuenter, 0);
-				return true;
-			}
-			if (Keyboard.Pressed(SDLK_n) ) {
-				sound::PlayChunk(-1, Media.menuenter, 0);
-				return false;
-			}
-
-			if (Keyboard.Pressed(SDLK_ESCAPE)) {
-				sound::PlayChunk(-1, Media.menuenter, 0);
-				return escquits;
-			}
-
-
-		} // if
-
-		// drawing section
-
-		if (!drawn) {
-			drawn=true;
-
-			Graphics.clear();
-			drawcanvas();
-
-			float y = Window.height/2.0-40.0;
-			for (int i=0; i<3; i++) {
-				item[i].display(y);
-				y+=45;
-			}
-
-			glFinish();
-			SDL_GL_SwapBuffers();
-		} else SDL_Delay(1);
-
-	}
-
-	return false;
+static int colouroftime(int level, float time) {
+	const levelinfo &lev = Players.levels[level];
+	return time <= lev.rank[0] ? GREEN : time <= lev.rank[1] ? YELLOW : RED;
 }
 
-
-
-
-int menu::state(char *text, int defstate) {
-	menutext item[3]={ menutext(text), menutext("YES"), menutext("NO") };
-
-	int selection=2-defstate;
-
-	for (int i=1; i<3; i++) {
-		item[i].sel = exp(-2.5*(float)abs(selection-i));
-		item[i].target = item[i].sel;
-	}
-
-	Uint32 stime = SDL_GetTicks();
-	Uint32 nextframe = stime + 10;
-
-	bool ready=false;
-	bool drawn=false;
-
-	while (!ready) {
-		Keyboard.HandleInterrupts();
-		SDL_Delay(1);
-
-		while (SDL_GetTicks() > nextframe) {
-			nextframe += 10;
-			drawn=false;
-
-			canvasphys();
-
-			if (Keyboard.Pressed(SDLK_UP) && !Keyboard.Pressed(SDLK_DOWN) ) {
-				sound::PlayChunk(-1, Media.menuselect, 0);
-				selection--;
-				if (selection < 1) selection += 2;
-			}
-			if (Keyboard.Pressed(SDLK_DOWN) && !Keyboard.Pressed(SDLK_UP) ) {
-				sound::PlayChunk(-1, Media.menuselect, 0);
-				selection++;
-				if (selection > 2) selection -= 2;
-			}
-
-			for (int i=1; i<3; i++) item[i].target = exp(-2.5*(float)abs(selection-i));
-			for (int i=1; i<3; i++) item[i].act();
-
-			if (Keyboard.Pressed(SDLK_RETURN)) {
-				sound::PlayChunk(-1, Media.menuenter, 0);
-				switch(selection) {
-					case 1: // yes
-						return true;
-					break;
-					case 2: // no
-						return false;
-					break;
-					default:
-					break;
-				}
-			}
-
-			if (Keyboard.Pressed(SDLK_y) ) {
-				sound::PlayChunk(-1, Media.menuenter, 0);
-				return true;
-			}
-			if (Keyboard.Pressed(SDLK_n) ) {
-				sound::PlayChunk(-1, Media.menuenter, 0);
-				return false;
-			}
-
-
-			if (Keyboard.Pressed(SDLK_ESCAPE)) {
-				sound::PlayChunk(-1, Media.menuenter, 0);
-				return -1;
-			}
-
-
-		} // if
-
-		// drawing section
-
-		if (!drawn) {
-			drawn=true;
-
-			Graphics.clear();
-
-			drawcanvas();
-
-			float y = Window.height/2.0-60.0;
-			for (int i=0; i<3; i++) {
-				item[i].display(y);
-				y+=45;
-			}
-
-			glFinish();
-			SDL_GL_SwapBuffers();
-		} else SDL_Delay(1);
-
-	}
-
-	return -1;
-}
-
-
-
-void menu::playgame() {
-	Uint32 levels = levelcount;
-
-	menutext item[MAXLEVELS+2];
-
-	item[0].settext("*SELECT LEVEL");
-
-	for (int i=0; i<levelcount; i++) {
-		item[i+1].settext( (char*)levelname[i].c_str() );
-	}
-
-	item[levelcount+1].settext("BACK");
-
-
-	int selection = 1;
-
-	float miny = 0;
-	float maxy = (levels+2)*45;
-
-	for (int i=1; i<levels+2; i++) {
-		item[i].sel = exp(-2.5*(float)abs(selection-i));
-		item[i].target = item[i].sel;
-	}
-
-	Uint32 stime = SDL_GetTicks();
-	Uint32 nextframe = stime;
-
-	float y=Window.height/2.0-60.0;
-
-	float mvm[50];
-	for (int i=0; i<50; i++) mvm[i]=0.0;
-	int mvmind=0;
-
-	float mvmbig[50];
-	for (int i=0; i<50; i++) mvmbig[i]=0.0;
-	int mvmbigind=0;
-
-	float h=45.0;
-	bool drawn=false;
-
-	while (1) {
-		Keyboard.HandleInterrupts();
-		SDL_Delay(1);
-
-		while (SDL_GetTicks() > nextframe) {
-			nextframe += 10;
-			drawn=false;
-
-			canvasphys();
-
-			if (Keyboard.Pressed(SDLK_UP) && !Keyboard.Pressed(SDLK_DOWN) ) {
-				sound::PlayChunk(-1, Media.menuselect, 0);
-				if (selection <= 1) {
-					selection += levels;
-					mvmbig[mvmbigind++] = -1.0;
-					y -= levels*h;
-				} else {
-					selection--;
-					mvm[mvmind++] = 1.0;
-					y += h;
-				}
-			}
-			if (Keyboard.Pressed(SDLK_DOWN) && !Keyboard.Pressed(SDLK_UP) ) {
-				sound::PlayChunk(-1, Media.menuselect, 0);
-				if (selection >= levels+1) {
-					selection -= levels;
-					mvmbig[mvmbigind++] = 1.0;
-					y += levels*h;
-				} else {
-					selection++;
-					mvm[mvmind++] = -1.0;
-					y -= h;
-				}
-			}
-
-			if (mvmind>=50) mvmind=0;
-			if (mvmbigind>=50) mvmbigind=0;
-
-			for (int i=1; i<levels+2; i++) item[i].target = exp(-2.5*(float)abs(selection-i));
-			for (int i=1; i<levels+2; i++) item[i].act();
-
-			if (Keyboard.Pressed(SDLK_RETURN)) {
-				sound::PlayChunk(-1, Media.menuenter, 0);
-
-				if (selection >= 1 && selection <= levels) {
-
-					// check if allowed
-					int yellow=0;
-					for (int i=0; i<selection; i++) {
-						if (!cheatmode &&
-							Player[Config.currentplayer].times[i-1][0] < 0.005)
-						{
-							yellow++;
-						}
-					}
-					// end of check
-
-					if (yellow <= 3) {
-						levelstats( (Uint32)( selection-1 ) );
-
-						selection = menu_level+1; // change selection and set counters
-
-						y = Window.height/2.0-60.0-menu_level*h;
-
-						for (int i=0; i<50; i++) {
-							mvm[i]=0.0;
-							mvmbig[i]=0.0;
-						}
-
-						for (int i=1; i<levels+2; i++) item[i].sel = exp(-2.5*(float)abs(selection-i));
-						for (int i=1; i<levels+2; i++) item[i].target = item[i].sel;
-					}
-
-					nextframe=SDL_GetTicks()+10;
-				} else {
-
-					if ( selection == levels+1 ) {
-						return;
-					}
-
-				}
-			}
-
-			if (Keyboard.Pressed(SDLK_ESCAPE)) {
-				sound::PlayChunk(-1, Media.menuenter, 0);
-				return;
-			}
-
-			for (int i=0; i<50; i++) {
-				if (mvm[i] < 0) mvm[i]+=0.02;
-				if (mvm[i] > 0) mvm[i]-=0.02;
-				if (mvmbig[i] < 0) mvmbig[i]+=0.01;
-				if (mvmbig[i] > 0) mvmbig[i]-=0.01;
-			}
-
-
-		} // if
-
-		// drawing section
-
-		if (!drawn) {
-			drawn=true;
-
-			Graphics.clear();
-			drawcanvas();
-
-			float y2=y;
-
-			while (y2 > Window.height/2.0-60.0+h/2.0) y2 -= h*(levels+1.0);
-			while (y2 < Window.height/2.0-60.0-h*levels-h/2.0) y2 += h*(levels+1.0);
-
-			for (int i=0; i<50; i++) {
-				float x = mvm[i];
-				if (x >= 0.02) y2 -= h/2.0*(1-cos(3.14159*x));
-				if (x <= -0.02) y2 += h/2.0*(1-cos(3.14159*x));
-				x = mvmbig[i];
-				if (x >= 0.02) y2 -= levels*h/2.0*(1-cos(3.14159*x));
-				if (x <= -0.02) y2 += levels*h/2.0*(1-cos(3.14159*x));
-			}
-
-			int yellow=0;
-			for (int i=0; i<levels+2; i++) {
-				if (i >= 1 && i <= levels) {
-					if (!cheatmode &&
-						Player[Config.currentplayer].times[i-1][0] < 0.005)
-					{
-						yellow++;
-						if (yellow <= 3) {
-							glColor4f(1.0, 1.0, 0.6, 1.0);
-							item[i].display(y2);
-							glColor4f(1.0, 1.0, 1.0, 1.0);
-						} else {
-							glColor4f(1.0, 0.6, 0.6, 1.0);
-							item[i].display(y2);
-							glColor4f(1.0, 1.0, 1.0, 1.0);
-						}
-					} else {
-						glColor4f(0.6, 1.0, 0.6, 1.0);
-						item[i].display(y2);
-						glColor4f(1.0, 1.0, 1.0, 1.0);
-					}
-				} else {
-					item[i].display(y2);
-				}
-				y2+=h;
-			}
-
-			glFinish();
-			SDL_GL_SwapBuffers();
-
-		} else SDL_Delay(1);
-	}
-}
-
-void menu::simulate(Uint32 level, char *replay) {
-
-	// Open ghost file
-
-	FILE *ghostfile=0;
-	char ghostpath[1200];
-
-	sprintf (ghostpath, "%s/ghost/meri%d.brc", Path->privdir, level);
-
-	if (!replay && Config.showghost) {
-		ghostfile = fopen(ghostpath, "rb");
-	} else if (replay) {
-		ghostfile = fopen(replay, "rb");
-		if (!ghostfile) {
-			fprintf (stderr, "Couldn't open file \"%s\". Critical.\n", replay);
-			exit(1);
-		}
-	}
-
-	bool ghost;
-	bool rewriteghost=false;
-	char *ghostname=0;
-	element *ghostelement = 0;
-
-	if (ghostfile) ghost=true;
-	else ghost=false;
-
-	if (ghost) {
-		Uint32 recversion=0;
-		compat::FromFile_Int(ghostfile, &recversion);
-
-		if ( recversion != RECORDVERSION ) {
-			fprintf (stderr, "Can't show record: wrong version.\n");
-			rewriteghost=true;
-			fclose(ghostfile);
-
-			if (replay) {
-				fprintf (stderr, "Broken record file \"%s\".\n", replay);
-				exit(1);
-			}
-
-			ghostfile=0;
-			ghost=0;
-		} else {
-			Uint32 ghostlevel = 0;
-			compat::FromFile_Int(ghostfile, &ghostlevel); // read level number from ghost file
-			if ( replay && ghostlevel >= levelcount ) {
-				fprintf (stderr, "Corrupted record file. Critical.\n");
-				exit(1);
-			}
-			if (replay) level = ghostlevel;
-
-			ghostname = compat::getstring(ghostfile);
-#if DEBUG == 1
-			fprintf (stderr, "Ghostname: %s\n", ghostname);
-#endif
-
-			// read elements
-
-			element *ge = 0;
-
-			do {
-				Uint16 p;
-
-				if ( compat::FromFile_ShortInt_EOF(ghostfile, &p) == 0) break;
-
-				if (ge != 0) ge = ge->next = new element();
-				else {
-					ghostelement = ge = new element();
-				}
-
-				ge->set(p);
-
-			} while (1);
-
-		}
-
-	}
-
-
-	// Open level file for reading
-	char path1[1200];
-	sprintf (path1, "%s/levels/meri%d.dat", Path->datadir, level);
-
-	FILE *dat = fopen(path1, "r");
-	if (!dat) {
-		fprintf (stderr, "Can't open '%s'! Critical\n", path1);
-		exit(1);
-	}
-
-	// Read level data
-
-	game Game;
-	char mdl[200], levtex[200], shiptex[200], goaltex[200], groundtex[200];
-	char icetex[200], tentacletex[200], invadertex[200], bouldertex[200], tuxtex[200];
-
-	float lx,ly,lrot,lscale, sx,sy,svx,svy,srot, gx,gy,gr;
-	int mus;
-
-	if ( fscanf(dat, "%190s\n%190s\n%190s\n%190s\n%190s\n%190s\n%190s\n%190s\n%190s\n%190s\n%d\n%f %f %f %f\n%f %f %f %f %f\n%f %f %f",
-		mdl, levtex, shiptex, goaltex, groundtex, icetex, tentacletex, invadertex, bouldertex, tuxtex,
-		&mus,
-		&lx, &ly, &lrot, &lscale, &sx,&sy,&svx,&svy,&srot,&gx,&gy,&gr) != 23 )
-	{
-		fprintf (stderr, "File '%s' is corrupted! Critical!\n", path1);
-		exit(1);
-	}
-
-	// play music
-	selectmusic(mus);
-
-	GLuint iceID = Graphics.maketexture( Path->data(icetex) );
-	GLuint groundID = Graphics.maketexture( Path->data(groundtex) );
-
-	Game.iceID = iceID;
-	Game.groundID = groundID;
-
-	Game.makelevel( mdl, lx, ly, lrot, lscale, levtex);
-	if (ghost) {
-		Game.setghost(ghostelement, 0.3); // set ghost
-		Game.makeghost(sx, sy, svx, svy, srot, shiptex);
-
-		if (replay) Game.ghostalpha=1.0;
-	}
-
-	if (!replay) Game.makeship(sx, sy, svx, svy, srot, shiptex);
-
-	Game.focus(); // set aspect ratio
-	Game.setgoal(gx,gy,gr, goaltex);
-
-	// Edge data
-
-	while (1) {
-		int i, j, t;
-		float f;
-
-		if (fscanf(dat, "%d.%d=%d,%f\n", &i, &j, &t, &f) != 4) break;
-		switch(t) {
-			case WALL_GROUND:
-				Game.setground(i, j, groundID, f);
-			break;
-			case WALL_ICE:
-				Game.setice(i, j, iceID, f);
-			break;
-		}
-	}
-
-
-	// load enemies
-	while (1) {
-		int type;
-		float x, y, a, s;
-		if (fscanf(dat, "enemy %d %f %f %f %f\n", &type, &x, &y, &a, &s) != 5) break;
-
-		switch(type) {
-			case ENEMY_TENTACLE:
-				Game.maketentacle(x, y, a, s, tentacletex);
-			break;
-			case ENEMY_INVADER:
-				Game.makeinvader(x, y, a, s, invadertex);
-			break;
-			case ENEMY_BOULDER:
-				Game.makeboulder(x, y, a, s, bouldertex);
-			break;
-			case ENEMY_TUX:
-				Game.maketux(x, y, a, s, tuxtex);
-			break;
-			default:
-			break;
-		}
-	}
-	fclose(dat);
-
-	// Finished reading level.
-
-	// Open recording file
-
-	FILE *recfile = 0;
-	element *recelement = new element();
-
-	if (!replay) {
-		recfile = fopen( Path->priv("records/last.brc"), "wb");
-		if (recfile) {
-			Game.setrecord(recelement);
-			compat::ToFile_Int(recfile, RECORDVERSION);
-			compat::ToFile_Int(recfile, level);
-			compat::putstring(recfile, Player[Config.currentplayer].name);
-		}
-	}
-
-	double time = 0.0;
-
-	// Tutorial texts, etc.
-	char tpath[1200];
-	sprintf (tpath, "%s%d%s", Path->data("levels/meri"), level, ".tdt");
-
-#if DEBUG == 1
-	fprintf (stderr, "Trying to open \"%s%d%s\"\n", Path->data("levels/meri"), level, ".tdt");
-#endif
-
-	FILE *tfile = fopen( tpath, "r" );
-	if (tfile) {
-
-#if DEBUG == 1
-		fprintf (stderr, "Tut file opened.\n");
-#endif
-
-		// game text file exists
-
-		char s[1024];
-		char d[1024];
-		int lnum=0;
-		float ax=0.0, ay=0.0, bx=0.0, by=0.0;
-
-		while (fgets(s, 1024, tfile) ) {
-
-			if ( sscanf(s, "%d %f %f %f %f %s\n", &lnum, &ax, &ay, &bx, &by, d) != 6) break;
-			// Read. Save then.
-
-			Game.texts.push_back( text(lnum, d, vec(ax, ay), vec(bx, by) ) );
-		}
-
-		fclose(tfile);
-	}
-
-
-	if (replay) { // record playing screen
-
-#if DEBUG == 1
-		fprintf (stderr, "Entering replay presentation screen.\n");
-#endif
-
-		Uint32 stime = SDL_GetTicks(), nextframe = stime;
-		bool ready=false;
-		char tstr[200]; // here be time
-		int state=0;
-
-		glClearColor(0.0, 0.0, 0.0, 1.00); // Want black background
-
-#if DEBUG == 1
-		fprintf (stderr, "Entering while loop.\n");
-#endif
-
-		bool drawn=false;
-
-		while (state!=2) {
-			Keyboard.HandleInterrupts();
-			SDL_Delay(1);
-
-			while (SDL_GetTicks() > nextframe) {
-				nextframe += 10;
-				drawn=false;
-
-				if (Keyboard.Pressed(SDLK_ESCAPE)) {
-					sound::PlayChunk(-1, Media.menuenter, 0);
-					glClearColor(0.225, 0.225, 0.625, 1.00); // background color back to menu's one
-					return;
-				}
-
-				if (Keyboard.Pressed(SDLK_RETURN) || Keyboard.Pressed(SDLK_SPACE) || Config.nolimit ) {
-					sound::PlayChunk(-1, Media.menuenter, 0);
-					if (state==1) state++;
-					else {
-						state=1;
-#if DEBUG == 1
-						fprintf (stderr, "Starting simulation.\n");
-#endif
-
-						if (Config.decoration != DEC_FULL) glClearColor(0.65, 0.58, 1.0, 1.00);
-						else glClearColor(0.0, 0.0, 0.0, 1.0);
-
-						double time = Game.simulate();
-						glClearColor(0.0, 0.0, 0.0, 1.00); // Want black background
-
-						time += 0.001; // Heh heh.
-
-						if (time > 0.005) sprintf (tstr, "%d:%.2d.%.2d", (int)(time/60), (int)(time)%60, (int)(time*100.0)%100);
-						else sprintf(tstr, "FINISHED REPLAY");
-						nextframe = SDL_GetTicks()+10;
-
-						time -= 0.001; // (Heh heh.)^2
-
-						focuscanvas();
-
-						if (Config.nolimit) { // display text and continue
-							printf("%s", tstr);
-						}
-
-					}
-				} // if pressed
-
-			} // while
-
-			if (!drawn) {
-				drawn=true;
-
-				Graphics.clear();
-
-				char *lname = (char*)levelname[level].c_str();
-				Font.WriteString(lname, Window.width/2-20*strlen(lname), Window.height/2-120, 40);
-
-				Font.WriteString(ghostname, Window.width/2-15*strlen(ghostname), Window.height/2-70, 30);
-				if (state==1) Font.WriteString(tstr, Window.width/2-15*strlen(tstr), Window.height/2+70, 30);
-
-				glFinish();
-				SDL_GL_SwapBuffers();
-			} else SDL_Delay(1);
-
-		} // while
-
-		glClearColor(0.225, 0.225, 0.625, 1.00); // background color back to menu's one
-
-	} else {
-
-		if (Config.decoration != DEC_FULL) glClearColor(0.65, 0.58, 1.0, 1.00);
-		else glClearColor(0.0, 0.0, 0.0, 1.0);
-
-		// Playing
-		time = Game.simulate();
-
-		glClearColor(0.225, 0.225, 0.625, 1.00);
-
-		// tux:
-		if (Game.tuxfound) Player[Config.currentplayer].tuxfound |= (1<<level);
-
-	}
-
-	// free tutorial texts
-	Game.texts.clear();
-
-	// free ghost stuff
-	if (ghost) {
-		fclose(ghostfile);
-		delete[] ghostname;
-
-		while (ghostelement) {
-			element *ge = ghostelement->next;
-			delete ghostelement;
-			ghostelement = ge;
-		}
-	}
-
-	// free recordfile and save elements
-	if (recfile) {
-
-		if (recelement) { // don't save the first one
-			element *re = recelement->next;
-			delete recelement;
-			recelement = re;
-		}
-		while (recelement) {
-			recelement->save(recfile);
-			element *re = recelement->next;
-			delete recelement;
-			recelement = re;
-		}
-
-		fclose(recfile);
-	}
-
-	if (time >= 0.01) {
-
-		message = MSG_TIME;
-		msgtime = time+0.001;
-
-		// High scores
-
-		// reload public highscores
-		loadtimes_public();
-
-		for (int i=0; i<10; i++) {
-			if (time < Player[Config.currentplayer].times[level][i] ||
-				Player[Config.currentplayer].times[level][i] < 0.009)
-			{
-				for (int j=9; j>=i; j--) {
-					Player[Config.currentplayer].times[level][j] =
-						Player[Config.currentplayer].times[level][j-1];
-				}
-				Player[Config.currentplayer].times[level][i] = time;
-
-				break;
-			}
-		}
-
-		for (int i=0; i<10; i++) {
-			if (time < hi_times[level][i]) {
-				for (int j=9; j>i; j--) {
-					hi_times[level][j] = hi_times[level][j-1];
-					hi_nicks[level][j] = hi_nicks[level][j-1];
-				}
-				hi_times[level][i] = time;
-				hi_nicks[level][i] = Player[Config.currentplayer].name;
-
-				if (i==0) {
-					message=MSG_RECORD;
-					rewriteghost=true;
-					Config.newtimes |= (1<<level);
-
-#if DEBUG == 1
-					fprintf (stderr, "Ghost to be rewritten. Highscore.\n");
-#endif
-
-				} else {
-					message=MSG_TOPTEN;
-				}
-
-				break;
-			}
-		}
-	} else {
-		message = MSG_FAILED; // failed
-	}
-
-	if (rewriteghost && time > 0) {
-#if DEBUG == 1
-		fprintf (stderr, "Rewriting ghost.\n");
-#endif
-
-		sprintf (ghostpath, "%s/ghost/meri%d.brc", Path->privdir, level);
-		copylevel( Path->priv("records/last.brc"), ghostpath);
-	}
-
-
-	Graphics.deletetexture(iceID);
-	Graphics.deletetexture(groundID);
-
-	if (!replay) {
-		savetimes_player();
-		savetimes_public();
-	}
-
-	// add the begin position of control keys to the file
-
-}
-
-void menu::levelstats(Uint32 level) {
-	const int items = 7;
-	menu_level=level;
-
-	char title[200];
-	sprintf (title, "*%s", (char*)levelname[level].c_str());
-
-	menutext item[items]={ menutext( title ), menutext("PLAY"), menutext("PLAY NEXT"),
-		menutext("REPLAY LAST"), menutext("SAVE REPLAY"), menutext("SCOREBOARD"),
-		menutext("BACK") };
-
-	int selection=1;
-
-	for (int i=1; i<items; i++) {
-		item[i].sel = exp(-2.5*(float)abs(selection-i));
-		item[i].target = item[i].sel;
-	}
-
-	Uint32 stime = SDL_GetTicks();
-	Uint32 nextframe = stime + 10;
-
-	bool ready=false;
-	bool offered=false;
-	bool drawn=false;
-
-	while (!ready) {
-		Keyboard.HandleInterrupts();
-		SDL_Delay(1);
-
-		while (SDL_GetTicks() > nextframe) {
-			nextframe += 10;
-			drawn=false;
-
-			canvasphys();
-
-			if (Keyboard.Pressed(SDLK_UP) && !Keyboard.Pressed(SDLK_DOWN) ) {
-				sound::PlayChunk(-1, Media.menuselect, 0);
-				selection--;
-				if (selection < 1) selection += items-1;
-			}
-			if (Keyboard.Pressed(SDLK_DOWN) && !Keyboard.Pressed(SDLK_UP) ) {
-				sound::PlayChunk(-1, Media.menuselect, 0);
-				selection++;
-				if (selection >= items) selection -= items-1;
-			}
-
-			for (int i=1; i<items; i++) item[i].target = exp(-2.5*(float)abs(selection-i));
-			for (int i=1; i<items; i++) item[i].act();
-
-			if (Keyboard.Pressed(SDLK_RETURN)) {
-				sound::PlayChunk(-1, Media.menuenter, 0);
-				switch(selection) {
-					case 1: // play
-						message=0;
-
-						simulate(level, 0);
-
-						for (int i=1; i<items; i++) item[i].sel = exp(-2.5*(float)abs(selection-i));
-						for (int i=1; i<items; i++) item[i].target = item[i].sel;
-
-						nextframe=SDL_GetTicks()+10;
-
-						lastrecord=true;
-
-						if ( (message == MSG_TIME || message == MSG_RECORD || message == MSG_TOPTEN) &&
-							!offered && level+1 < levelcount &&
-							Player[Config.currentplayer].times[level+1][0] < 0.005 )
-						{
-							offered=true;
-							selection++;
-						}
-
-						focuscanvas();
-					break;
-					case 2: // play next
-						if (level+1 < levelcount) {
-							// check if allowed
-							int yellow=0;
-							for (int i=0; i<=level; i++) {
-								if (!cheatmode &&
-									Player[Config.currentplayer].times[i][0] < 0.005)
-								{
-									yellow++;
-								}
-							}
-
-							// end of check
-							if (yellow < 3) {
-								message=0;
-								lastrecord = 0;
-								levelstats(level+1);
-								return;
-							}
-						}
-					break;
-					case 3: // replay last
-						if	(lastrecord) {
-							char path[1200];
-							sprintf (path, "%s/records/last.brc", Path->privdir);
-
-							simulate(0, path);
-
-							for (int i=1; i<items; i++) item[i].sel = exp(-2.5*(float)abs(selection-i));
-							for (int i=1; i<items; i++) item[i].target = item[i].sel;
-
-							nextframe = SDL_GetTicks()+10;
-							focuscanvas();
-
-						}
-					break;
-					case 4: // save record
-						if (lastrecord) {
-							saverecord(level);
-
-							for (int i=1; i<items; i++) item[i].sel = exp(-2.5*(float)abs(selection-i));
-							for (int i=1; i<items; i++) item[i].target = item[i].sel;
-
-							nextframe = SDL_GetTicks()+10;
-						}
-					break;
-					case 5: // scoreboard
-						scoreboard(level);
-
-						for (int i=1; i<items; i++) item[i].sel = exp(-2.5*(float)abs(selection-i));
-						for (int i=1; i<items; i++) item[i].target = item[i].sel;
-
-						nextframe=SDL_GetTicks()+10;
-
-					break;
-					case 6: // back
-						lastrecord=false;
-						message=0;
-						return;
-					break;
-					default:
-					break;
-				}
-			}
-
-			if (Keyboard.Pressed(SDLK_ESCAPE)) {
-				sound::PlayChunk(-1, Media.menuenter, 0);
-				message=0;
-				lastrecord=false;
-				return;
-			}
-
-		} // if
-
-		// drawing section
-
-		if (!drawn) {
-			Graphics.clear();
-			drawcanvas();
-
-			float y = Window.height/2.0-125.0;
-
-			for (int i=0; i<items; i++) {
-				if (i==1) { // play
-					if (!cheatmode &&
-						Player[Config.currentplayer].times[level][0] < 0.005)
-					{
-						glColor4f(1.0, 1.0, 0.6, 1.0);
-						item[i].display(y); // yellow play game
-						glColor4f(1.0, 1.0, 1.0, 1.0);
-					} else {
-						glColor4f(0.6, 1.0, 0.6, 1.0);
-						item[i].display(y); // green play game
-						glColor4f(1.0, 1.0, 1.0, 1.0);
-					}
-				} else if (i==2) { // play next
-					int yellow=0;
-					if (level+1 >= levelcount) { // grey play next
-						glColor4f(0.6, 0.6, 0.6, 1.0);
-						item[i].display(y);
-						glColor4f(1.0, 1.0, 1.0, 1.0);
-					} else { // calculate yellows
-						for (int j=0; j<=level; j++) {
-							if (Player[Config.currentplayer].times[j][0] < 0.005) yellow++;
-						}
-						if (yellow >= 3 && !cheatmode) {
-							glColor4f(1.0, 0.6, 0.6, 1.0);
-							item[i].display(y); // red play next
-							glColor4f(1.0, 1.0, 1.0, 1.0);
-						} else if ( cheatmode ||
-										Player[Config.currentplayer].times[level+1][0] >= 0.005)
-						{
-							glColor4f(0.6, 1.0, 0.6, 1.0);
-							item[i].display(y); // green
-							glColor4f(1.0, 1.0, 1.0, 1.0);
-						} else {
-							glColor4f(1.0, 1.0, 0.6, 1.0);
-							item[i].display(y); // yellow
-							glColor4f(1.0, 1.0, 1.0, 1.0);
-						}
-					}
-				} else {
-					if ( (i==3 || i==4) && !lastrecord ) {
-						glColor4f(0.6, 0.6, 0.6, 1.0);
-						item[i].display(y);
-						glColor4f(1.0, 1.0, 1.0, 1.0);
-					} else {
-						if ( i==5 ) {
-							if ( Player[Config.currentplayer].times[level][0] > 0.005 ) {
-								colortime(level, Player[Config.currentplayer].times[level][0]);
-							} else {
-								glColor4f(1.0, 0.6, 0.6, 1.0);
-							}
-							item[i].display(y);
-							glColor4f(1.0, 1.0, 1.0, 1.0);
-						} else {
-							item[i].display(y);
-						}
-					}
-				}
-				y+=45.0;
-			}
-
-			if (message>0) {
-				char str[200];
-
-				if (message != MSG_FAILED) {
-					colortime(level, msgtime);
-				}
-
-				if (message==MSG_RECORD) sprintf (str, "TOP SCORE: %d:%.2d.%.2d",
-					(int)(msgtime/60), (int)(msgtime)%60, (int)(msgtime*100.0)%100);
-
-				if (message==MSG_TOPTEN) sprintf (str, "HIGH SCORE: %d:%.2d.%.2d",
-					(int)(msgtime/60), (int)(msgtime)%60, (int)(msgtime*100.0)%100);
-
-				if (message==MSG_TIME) sprintf (str, "%d:%.2d.%.2d",
-					(int)(msgtime/60), (int)(msgtime)%60, (int)(msgtime*100.0)%100);
-
-				if (message==MSG_FAILED) sprintf (str, "YOU FAILED" );
-
-
-				Font.WriteString(str, Window.width/2-15*strlen(str), Window.height/2+180, 30 );
-
-				glColor4f(1.0, 1.0, 1.0, 1.0);
-			}
-
-			glFinish();
-			SDL_GL_SwapBuffers();
-		} else SDL_Delay(1);
-	}
-}
-
-
-struct Resolution {
-	int width, height;
-	char str[64];
-};
-void menu::resolution() {
-	// Get resolutions
-	vector<Resolution> resolutions;
-	SDL_Rect** modes = SDL_ListModes(NULL, SDL_FULLSCREEN|SDL_HWSURFACE|SDL_OPENGL);
-	if(modes != 0) {
-		Uint32 bpp = SDL_GetVideoInfo()->vfmt->BitsPerPixel;
-		for(int i=0; modes[i] && i < 10; ++i) {
-			Resolution resolution;
-			resolution.width = modes[i]->w;
-			resolution.height = modes[i]->h;
-
-			// Menu doesn't fit
-			if(resolution.width < 800 || resolution.height < 600) continue;
-
-			snprintf(resolution.str, 64, "%d X %d", resolution.width, resolution.height);
-			resolutions.push_back(resolution);
-		}
-	}
-
-	// Form menuitems
-	vector<menutext> item;
-	item.push_back(menutext("*RESOLUTION:"));
-	for(unsigned int i=0; i<resolutions.size(); ++i) {
-		item.push_back(menutext(resolutions[i].str));
-	}
-	item.push_back(menutext(""));
-	item.push_back("BACK");
-	int items = (int)item.size();
-
-	// Set current selection
-	int selection = 1;
-	for(unsigned int i=0; i<resolutions.size(); ++i) {
-		if(SDL_GetVideoSurface()->w == resolutions[i].width &&
-			SDL_GetVideoSurface()->h == resolutions[i].height)
-		{
-			selection = 1 + i;
-		}
-	}
-
-
-	for (int i=1; i<items; i++) {
-		item[i].sel = exp(-2.5*(float)abs(selection-i));
-		item[i].target = item[i].sel;
-	}
-
-	Uint32 stime = SDL_GetTicks();
-	Uint32 nextframe = stime + 10;
-
-	bool ready=false;
-	bool drawn=false;
-
-	while (!ready) {
-		Keyboard.HandleInterrupts();
-		SDL_Delay(1);
-
-
-		while (SDL_GetTicks() > nextframe) {
-			nextframe += 10;
-			drawn=false;
-
-			canvasphys();
-
-			if (Keyboard.Pressed(SDLK_UP) && !Keyboard.Pressed(SDLK_DOWN) ) {
-				sound::PlayChunk(-1, Media.menuselect, 0);
-				selection--;
-				if (selection < 1) selection += items-1;
-			}
-			if (Keyboard.Pressed(SDLK_DOWN) && !Keyboard.Pressed(SDLK_UP) ) {
-				sound::PlayChunk(-1, Media.menuselect, 0);
-				selection++;
-				if (selection >= items) selection -= items-1;
-			}
-
-			for (int i=1; i<items; i++) item[i].target = exp(-2.5*(float)abs(selection-i));
-			for (int i=1; i<items; i++) item[i].act();
-
-			if (Keyboard.Pressed(SDLK_RETURN)) {
-
-				Uint32 flags = SDL_OPENGL;
-				if (Config.fullscreen) flags |= SDL_FULLSCREEN;
-
-				sound::PlayChunk(-1, Media.menuenter, 0);
-
-				if(selection >= 1 && selection <= resolutions.size()) { // Resolution
-					int width = resolutions[selection-1].width;
-					int height = resolutions[selection-1].height;
-					if (!Window.OpenWindow(width, height, 32, flags)) {
-						fprintf (stderr, "Couldn't set screen mode: %s\n", SDL_GetError());
-						exit(1);
-					}
-					Config.reswidth = width;
-					Config.resheight = height;
-					Graphics.reloadtextures();
-					glClearColor(0.225, 0.225, 0.625, 1.00);
-					return;
-				} else if (selection == items - 2) { // Full screen / Windowed
-						if (!Window.OpenWindow(Window.width, Window.height, 32, 0) ) {
-							fprintf (stderr, "Couldn't set screen mode: %s\n", SDL_GetError());
-							exit(1);
-						}
-						Config.fullscreen = !Config.fullscreen;
-						Graphics.reloadtextures();
-						nextframe = SDL_GetTicks();
-				} else if (selection == items - 1) { // Back
-					return;
-				}
-
-			}
-
-
-			if (Keyboard.Pressed(SDLK_ESCAPE)) {
-				sound::PlayChunk(-1, Media.menuenter, 0);
-				return;
-			}
-
-
-		} // if
-
-		// drawing section
-
-		if (!drawn) {
-			drawn=true;
-
-			if (Config.fullscreen) item[items-2].settext("WINDOWED");
-			else item[items-2].settext("FULLSCREEN");
-
-			Graphics.clear();
-			drawcanvas();
-
-			float y = Window.height/2.0-156;
-			for (int i=0; i<items; i++) {
-				item[i].display(y);
-				y+=35;
-			}
-
-			glFinish();
-			SDL_GL_SwapBuffers();
-		} else SDL_Delay(1);
-
-	}
-}
-
-void menu::decoration() {
-	menutext item[4]={
-		menutext("*DECORATION?"),
-		menutext("YES"),
-		menutext("NO"),
-		menutext("NEGATIVE") };
-
-	int selection=3-(int)Config.decoration;
-
-	for (int i=1; i<4; i++) {
-		item[i].sel = exp(-2.5*(float)abs(selection-i));
-		item[i].target = item[i].sel;
-	}
-
-	Uint32 stime = SDL_GetTicks();
-	Uint32 nextframe = stime + 10;
-
-	bool ready=false;
-	bool drawn=false;
-
-	while (!ready) {
-		Keyboard.HandleInterrupts();
-		SDL_Delay(1);
-
-		while (SDL_GetTicks() > nextframe) {
-			nextframe += 10;
-			drawn=false;
-
-			canvasphys();
-
-			if (Keyboard.Pressed(SDLK_UP) && !Keyboard.Pressed(SDLK_DOWN) ) {
-				sound::PlayChunk(-1, Media.menuselect, 0);
-				selection--;
-				if (selection < 1) selection += 3;
-			}
-			if (Keyboard.Pressed(SDLK_DOWN) && !Keyboard.Pressed(SDLK_UP) ) {
-				sound::PlayChunk(-1, Media.menuselect, 0);
-				selection++;
-				if (selection > 3) selection -= 3;
-			}
-
-			for (int i=1; i<4; i++) item[i].target = exp(-2.5*(float)abs(selection-i));
-			for (int i=1; i<4; i++) item[i].act();
-
-			if (Keyboard.Pressed(SDLK_RETURN)) {
-				sound::PlayChunk(-1, Media.menuenter, 0);
-				switch(selection) {
-					case 1: // full
-						Config.decoration=2;
-						return;
-					break;
-					case 2: // low
-						Config.decoration=1;
-						return;
-					break;
-					case 3: // no
-						Config.decoration=0;
-						return;
-					break;
-					default:
-					break;
-				}
-			}
-
-			if (Keyboard.Pressed(SDLK_ESCAPE)) {
-				sound::PlayChunk(-1, Media.menuenter, 0);
-				return;
-			}
-
-
-		} // if
-
-		// drawing section
-
-		if (!drawn) {
-			drawn=true;
-
-			Graphics.clear();
-			drawcanvas();
-
-			float y = Window.height/2.0-62.5;
-			for (int i=0; i<4; i++) {
-				item[i].display(y);
-				y+=45;
-			}
-
-			glFinish();
-			SDL_GL_SwapBuffers();
-		} else SDL_Delay(1);
-
-	}
-}
-
-
-void menu::showghost() {
-	menutext item[3]={
-		menutext("*SHOW GHOST?"),
-		menutext("YES"),
-		menutext("NO") };
-
-	int selection=2-(int)Config.showghost;
-
-	for (int i=1; i<3; i++) {
-		item[i].sel = exp(-2.5*(float)abs(selection-i));
-		item[i].target = item[i].sel;
-	}
-
-	Uint32 stime = SDL_GetTicks();
-	Uint32 nextframe = stime + 10;
-
-	bool ready=false;
-	bool drawn=false;
-
-	while (!ready) {
-		Keyboard.HandleInterrupts();
-		SDL_Delay(1);
-
-		while (SDL_GetTicks() > nextframe) {
-			nextframe += 10;
-			drawn=false;
-
-			canvasphys();
-
-			if (Keyboard.Pressed(SDLK_UP) && !Keyboard.Pressed(SDLK_DOWN) ) {
-				sound::PlayChunk(-1, Media.menuselect, 0);
-				selection--;
-				if (selection < 1) selection += 2;
-			}
-			if (Keyboard.Pressed(SDLK_DOWN) && !Keyboard.Pressed(SDLK_UP) ) {
-				sound::PlayChunk(-1, Media.menuselect, 0);
-				selection++;
-				if (selection > 2) selection -= 2;
-			}
-
-			for (int i=1; i<3; i++) item[i].target = exp(-2.5*(float)abs(selection-i));
-			for (int i=1; i<3; i++) item[i].act();
-
-			if (Keyboard.Pressed(SDLK_RETURN)) {
-				sound::PlayChunk(-1, Media.menuenter, 0);
-				switch(selection) {
-					case 1: // yes
-						Config.showghost=true;
-						return;
-					break;
-					case 2: // no
-						Config.showghost=false;
-						return;
-					break;
-					default:
-					break;
-				}
-			}
-
-			if (Keyboard.Pressed(SDLK_ESCAPE)) {
-				sound::PlayChunk(-1, Media.menuenter, 0);
-				return;
-			}
-
-
-		} // if
-
-		// drawing section
-
-		if (!drawn) {
-			drawn=true;
-
-			Graphics.clear();
-
-			drawcanvas();
-
-			float y = Window.height/2.0-40.0;
-			for (int i=0; i<3; i++) {
-				item[i].display(y);
-				y+=45;
-			}
-
-			glFinish();
-			SDL_GL_SwapBuffers();
-		} else SDL_Delay(1);
-
-	}
-}
-
-
-
-bool menu::selectplayer() {
-	const int items = 8;
-	menutext item[items];
-	item[0].settext("*SELECT PLAYER:");
-	for (int i=0; i<6; i++) {
-		if (Player[i].inuse) item[i+1].settext(Player[i].name);
-		else item[i+1].settext("ENTER NAME");
-	};
-	item[7].settext("BACK");
-
-	int selection=1;
-	if (Config.currentplayer >= 0) selection = Config.currentplayer+1;
-
-	for (int i=1; i<items; i++) {
-		item[i].sel = exp(-2.5*(float)abs(selection-i));
-		item[i].target = item[i].sel;
-	}
-
-	Uint32 stime = SDL_GetTicks();
-	Uint32 nextframe = stime + 10;
-
-	bool ready=false;
-	bool drawn=false;
-
-	while (!ready) {
-		Keyboard.HandleInterrupts();
-		SDL_Delay(1);
-
-		while (SDL_GetTicks() > nextframe) {
-			nextframe += 10;
-			drawn=false;
-
-			canvasphys();
-
-			if (Keyboard.Pressed(SDLK_UP) && !Keyboard.Pressed(SDLK_DOWN) ) {
-				sound::PlayChunk(-1, Media.menuselect, 0);
-				selection--;
-				if (selection < 1) selection += items-1;
-			}
-			if (Keyboard.Pressed(SDLK_DOWN) && !Keyboard.Pressed(SDLK_UP) ) {
-				sound::PlayChunk(-1, Media.menuselect, 0);
-				selection++;
-				if (selection >= items) selection -= items-1;
-			}
-
-			for (int i=1; i<items; i++) item[i].target = exp(-2.5*(float)abs(selection-i));
-			for (int i=1; i<items; i++) item[i].act();
-
-			if (Keyboard.Pressed(SDLK_RETURN)) {
-				sound::PlayChunk(-1, Media.menuenter, 0);
-				if (selection >= 1 && selection <= 6) {
-					if (!Player[selection-1].inuse) {
-
-						if (entername(selection-1) ) {
-
-							item[selection].settext(Player[selection-1].name);
-
-							Player[selection-1].inuse=true;
-							Player[selection-1].tuxfound=0;
-
-							for (int u=0; u<MAXLEVELS; u++) {
-								for (int v=0; v<10; v++) {
-									Player[selection-1].times[u][v]=0.0;
-								}
-							}
-
-						}
-
-					} else {
-						Config.currentplayer=selection-1;
-						return true;
-					}
-
-					for (int i=1; i<items; i++) item[i].sel = exp(-2.5*(float)abs(selection-i));
-					for (int i=1; i<items; i++) item[i].target = item[i].sel;
-
-					nextframe = SDL_GetTicks()+10;
-
-				}
-				if (selection==7) return false;
-			}
-
-			if (Keyboard.Pressed(SDLK_DELETE) || Keyboard.Pressed(SDLK_d)
-				|| Keyboard.Pressed(SDLK_BACKSPACE) ) {
-				if (selection >= 1 && selection <= 6) {
-					if (Player[selection-1].inuse) {
-
-						if (eraseplayer(selection-1) ) {
-							item[selection].settext("ENTER NAME");
-							if ( Config.currentplayer == selection-1 ) Config.currentplayer=-1;
-						}
-					}
-
-					for (int i=1; i<items; i++) item[i].sel = exp(-2.5*(float)abs(selection-i));
-					for (int i=1; i<items; i++) item[i].target = item[i].sel;
-
-					nextframe = SDL_GetTicks()+10;
-				}
-			}
-
-			if (Keyboard.Pressed(SDLK_ESCAPE)) {
-				sound::PlayChunk(-1, Media.menuenter, 0);
-				return false;
-			}
-
-		} // if
-
-		// drawing section
-
-		if (!drawn) {
-			drawn=true;
-
-			Graphics.clear();
-
-			drawcanvas();
-
-			float y = Window.height/2.0-140.0;
-			for (int i=0; i<items; i++) {
-				item[i].display(y);
-				y+=45;
-			}
-
-			glFinish();
-			SDL_GL_SwapBuffers();
-		} else SDL_Delay(1);
-
-	}
-	return true;
-}
-
-
-bool menu::entername(int playernum) {
-	const int items = 2;
-	menutext item[2];
-	item[0].settext("*ENTER NAME:");
-	item[1].settext("");
-
-	char nick[NICK_MAXLEN+1];
-	nick[0]=0;
-	int cursor=0;
-
-	int selection=1;
-
-	item[1].sel = 1.0;
-	item[1].target = 1.0;
-
-	Uint32 stime = SDL_GetTicks();
-	Uint32 nextframe = stime;
-
-	bool ready=false;
-	bool drawn=false;
-
-	while (!ready) {
-		SDL_Delay(1);
-
-		while (SDL_GetTicks() > nextframe) {
-			nextframe += 10;
-			drawn=false;
-
-			canvasphys();
-
-			if (Keyboard.Pressed(SDLK_BACKSPACE) > 0 ) {
-				sound::PlayChunk(-1, Media.menuselect, 0);
-				cursor--;
-				if (cursor<0) cursor=0;
-				nick[cursor]='\0';
-
-				item[1].settext(nick);
-			}
-
-			char ch = Keyboard.GetAscii();
-
-			if (ch!=0 && ch !='\n' && ch !='\r' && ch != ' ') {
-				sound::PlayChunk(-1, Media.menuselect, 0);
-
-				if (ch >= 'a' && ch <= 'z') ch -= 'a'-'A';
-
-				for (int i=0; i<big_num; i++) {
-					if (big_ch[i]==ch) {
-						if (cursor < NICK_MAXLEN) {
-							nick[cursor]=ch;
-							cursor++;
-							nick[cursor]='\0';
-
-							item[1].settext(nick);
-
-
-							break;
-						}
-					}
-				} // for
-
-			} // if
-
-
-			if (Keyboard.Pressed(SDLK_RETURN)) {
-				sound::PlayChunk(-1, Media.menuenter, 0);
-				// check that there is a name
-
-				// cheat:
-				if (strcmp(nick, "IDDQD")==0) {
-					sound::PlayChunk(-1, Media.roarr, 0);
-					cheatmode=true;
-					return false;
-				}
-
-				if (strlen(nick) >= 1) {
-
-					// check that the name is not in use
-					bool used=false;
-
-					for (int i=0; (i<6 && !used); i++) {
-						if (i != playernum) {
-							if (Player[i].inuse) {
-								if ( strcmp(Player[i].name, nick) == 0) used=true;
-							}
-						}
-					}
-
-					if (!used) {
-						Player[playernum].setnick(nick);
-						Player[playernum].inuse=true;
-						return true;
-					}
-				}
-			} // if
-
-
-			if (Keyboard.Pressed(SDLK_ESCAPE)) {
-				sound::PlayChunk(-1, Media.menuenter, 0);
-				return false;
-			}
-
-
-		} // if
-
-		// drawing section
-
-		if (!drawn) {
-			drawn=true;
-
-			Graphics.clear();
-
-			drawcanvas();
-
-			float y = Window.height/2.0-40.0;
-			for (int i=0; i<items; i++) {
-				item[i].display(y);
-				y+=45;
-			}
-
-			glFinish();
-			SDL_GL_SwapBuffers();
-		} else SDL_Delay(1);
-
-	}
-
-	return false;
-}
-
-
-bool menu::eraseplayer(int playernum) {
-	menutext item[3]={
-		menutext(""),
-		menutext("YES"),
-		menutext("NO") };
-
-	char t[200];
-	sprintf (t, "DELETE \"%s\"?", Player[playernum].name);
-	item[0].settext(t);
-
-	int selection=2;
-
-	for (int i=1; i<3; i++) {
-		item[i].sel = exp(-2.5*(float)abs(selection-i));
-		item[i].target = item[i].sel;
-	}
-
-	Uint32 stime = SDL_GetTicks();
-	Uint32 nextframe = stime + 10;
-
-	bool ready=false;
-	bool drawn=false;
-
-	while (!ready) {
-		Keyboard.HandleInterrupts();
-		SDL_Delay(1);
-
-		while (SDL_GetTicks() > nextframe) {
-			nextframe += 10;
-			drawn=false;
-
-			canvasphys();
-
-			if (Keyboard.Pressed(SDLK_UP) && !Keyboard.Pressed(SDLK_DOWN) ) {
-				sound::PlayChunk(-1, Media.menuselect, 0);
-				selection--;
-				if (selection < 1) selection += 2;
-			}
-			if (Keyboard.Pressed(SDLK_DOWN) && !Keyboard.Pressed(SDLK_UP) ) {
-				sound::PlayChunk(-1, Media.menuselect, 0);
-				selection++;
-				if (selection > 2) selection -= 2;
-			}
-
-			for (int i=1; i<3; i++) item[i].target = exp(-2.5*(float)abs(selection-i));
-			for (int i=1; i<3; i++) item[i].act();
-
-			if (Keyboard.Pressed(SDLK_RETURN)) {
-				sound::PlayChunk(-1, Media.menuenter, 0);
-				switch(selection) {
-					case 1: // yes
-						Player[playernum].inuse=false;
-						return true;
-					break;
-					case 2: // no
-						return false;
-					break;
-					default:
-					break;
-				}
-			}
-
-			if (Keyboard.Pressed(SDLK_y) ) {
-				sound::PlayChunk(-1, Media.menuenter, 0);
-				Player[playernum].inuse=false;
-				return true;
-			}
-			if (Keyboard.Pressed(SDLK_n) ) {
-				sound::PlayChunk(-1, Media.menuenter, 0);
-				return false;
-			}
-
-
-			if (Keyboard.Pressed(SDLK_ESCAPE)) {
-				sound::PlayChunk(-1, Media.menuenter, 0);
-				return false;
-			}
-
-
-			if (Keyboard.Pressed(SDLK_DELETE) || Keyboard.Pressed(SDLK_d)) {
-				Player[playernum].inuse=false;
-				return true;
-			}
-
-		} // if
-
-		// drawing section
-
-		if (!drawn) {
-			drawn=true;
-
-			Graphics.clear();
-			drawcanvas();
-
-			float y = Window.height/2.0-40.0;
-			for (int i=0; i<3; i++) {
-				item[i].display(y);
-				y+=45;
-			}
-
-			glFinish();
-			SDL_GL_SwapBuffers();
-		} else SDL_Delay(1);
-
-	}
-
-	return false;
-}
-
-void menu::colortime(Uint32 level, float time) {
-	if (time <= rank_times[level][0]) glColor4f(0.6, 1.0, 0.6, 1.0);
-	else if (time <= rank_times[level][1]) glColor4f(1.0, 1.0, 0.6, 1.0);
-	else glColor4f(1.0, 0.6, 0.6, 1.0);
-}
-
-
-void menu::scoreboard(Uint32 level) {
-	Uint32 levels = levelcount;
-
-	char numbers[10][4];
-
-	char time1[10][15];
-	char time2[10][15];
-
-	char nick1[10][15];
-	char nick2[10][15];
-
-
-
-	for (int i=0; i<10; i++) {
-		float t1 = hi_times[level][i]+0.001; // rounding ;-)
-		float t2 = Player[Config.currentplayer].times[level][i]+0.001;
-
-		sprintf (numbers[i], "%2d.", i+1);
-
-		if (t1 < (9*60.0+59.0) ) {
-			sprintf (nick1[i], "%s", hi_nicks[level][i].c_str());
-			sprintf (time1[i], "%d:%.2d.%.2d", (int)(t1/60), (int)(t1)%60, (int)(t1*100.0)%100);
-		} else {
-			sprintf (nick1[i], "-");
-			sprintf (time1[i], "-");
-		}
-		if (t2 > 0.009) {
-			sprintf (nick2[i], "%s", Player[Config.currentplayer].name);
-			sprintf (time2[i], "%d:%.2d.%.2d", (int)(t2/60), (int)(t2)%60, (int)(t2*100.0)%100);
-		} else {
-			sprintf (nick2[i], "-");
-			sprintf (time2[i], "-");
-		}
-	}
-
-
-
-	menutext item[2]={menutext( (char*)levelname[level].c_str() ), menutext("BACK") };
-
-	int selection = 1;
-
-	item[1].sel = 1.0;
-	item[1].target = 1.0;
-
-	Uint32 stime = SDL_GetTicks();
-	Uint32 nextframe = stime;
-
-	bool drawn=false;
-
-	while (1) {
-		Keyboard.HandleInterrupts();
-		SDL_Delay(1);
-
-		while (SDL_GetTicks() > nextframe) {
-			nextframe += 10;
-			drawn=false;
-
-			canvasphys();
-
-			if (Keyboard.Pressed(SDLK_RETURN)) {
-				sound::PlayChunk(-1, Media.menuenter, 0);
-				return;
-			}
-			if (Keyboard.Pressed(SDLK_ESCAPE)) {
-				sound::PlayChunk(-1, Media.menuenter, 0);
-				return;
-			}
-
-
-			bool updatestats=false;
-			if (Keyboard.Pressed(SDLK_LEFT)) {
-				sound::PlayChunk(-1, Media.menuselect, 0);
-
-				if (level==0) level=levelcount-1;
-				else level--;
-
-				updatestats=true;
-#if DEBUG == 1
-				fprintf (stderr, "Level: %d\n", level);
-#endif
-			}
-			if (Keyboard.Pressed(SDLK_RIGHT)) {
-				sound::PlayChunk(-1, Media.menuselect, 0);
-				level++;
-				if (level >= levelcount) level -= levelcount;
-				updatestats=true;
-#if DEBUG == 1
-				fprintf (stderr, "Level: %d\n", level);
-#endif
-			}
-
-			if (updatestats) {
-
-				item[0].settext( (char*)levelname[level].c_str() );
-				for (int i=0; i<10; i++) {
-					float t1 = hi_times[level][i]+0.001; // rounding ;-)
-					float t2 = Player[Config.currentplayer].times[level][i]+0.001;
-
-					if (t1 < (9*60.0+59.0) ) {
-						sprintf (nick1[i], "%s", hi_nicks[level][i].c_str());
-						sprintf (time1[i], "%d:%.2d.%.2d", (int)(t1/60), (int)(t1)%60, (int)(t1*100.0)%100);
-					} else {
-						sprintf (nick1[i], "-");
-						sprintf (time1[i], "-");
-					}
-
-					if (t2 > 0.009) {
-						sprintf (nick2[i], "%s", Player[Config.currentplayer].name);
-						sprintf (time2[i], "%d:%.2d.%.2d", (int)(t2/60), (int)(t2)%60, (int)(t2*100.0)%100);
-					} else {
-						sprintf (nick2[i], "-");
-						sprintf (time2[i], "-");
-					}
-				}
-
-			}
-
-		} // if
-
-		// drawing section
-
-		if (!drawn) {
-
-			Graphics.clear();
-
-			drawcanvas();
-
-			for (int i=0; i<10; i++) {
-				float y = Window.height/2-160+30*i;
-				float s = 15.0;
-
-				Font.WriteString( numbers[i], Window.width/2-312, y, s+0.5 );
-
-				if (hi_times[level][i] < 9*60.0+59.0) {
-					colortime(level, hi_times[level][i]);
-				} else glColor4f(1.0, 1.0, 1.0, 1.0);
-
-				Font.WriteString( time1[i], Window.width/2-312+3*s, y, s+0.5 );
-				Font.WriteString( nick1[i], Window.width/2-312+11*s, y, s+0.5 );
-
-				if (Player[Config.currentplayer].times[level][i] > 0.005) {
-					colortime(level, Player[Config.currentplayer].times[level][i]);
-				} else glColor4f(1.0, 1.0, 1.0, 1.0);
-
-				Font.WriteString( time2[i], Window.width/2-312+23*s, y, s+0.5 );
-				Font.WriteString( nick2[i], Window.width/2-312+31*s, y, s+0.5 );
-
-				glColor4f(1.0, 1.0, 1.0, 1.0);
-			}
-
-			item[0].display(Window.height/2-200);
-			item[1].display(Window.height/2+200);
-
-			glFinish();
-			SDL_GL_SwapBuffers();
-		} else SDL_Delay(1);
-
-	}
-}
-
-
-
-bool menu::saverecord(Uint32 level) {
-	const int items = 2;
-	menutext item[2];
-	item[0].settext("*FILE NAME:");
-	item[1].settext("");
-
-	char path[20+1];
-	path[0]=0;
-	int cursor=0;
-
-	int selection=1;
-
-	item[1].sel = 1.0;
-	item[1].target = 1.0;
-
-	Uint32 stime = SDL_GetTicks();
-	Uint32 nextframe = stime;
-
-	bool ready=false;
-	bool drawn=false;
-
-	while (!ready) {
-		SDL_Delay(1);
-
-		while (SDL_GetTicks() > nextframe) {
-			nextframe += 10;
-			drawn=false;
-
-			canvasphys();
-
-			if (Keyboard.Pressed(SDLK_BACKSPACE) > 0 ) {
-				cursor--;
-				if (cursor<0) cursor=0;
-				path[cursor]='\0';
-
-				item[1].settext(path);
-			}
-
-			char ch = Keyboard.GetAscii();
-
-			if (ch!=0 && ch !='\n' && ch !='\r' && ch != ' ') {
-
-				if (ch >= 'a' && ch <= 'z') ch -= 'a'-'A';
-
-				for (int i=0; i<big_num; i++) {
-					if (big_ch[i]==ch) {
-						if (cursor < 20) {
-							path[cursor]=ch;
-							cursor++;
-							path[cursor]='\0';
-
-							item[1].settext(path);
-
-							break;
-						}
-					}
-				} // for
-
-			} // if
-
-
-			if (Keyboard.Pressed(SDLK_RETURN)) {
-				sound::PlayChunk(-1, Media.menuenter, 0);
-				// check that there is a name
-				if (strlen(path) >= 1 && strcmp(path, "LAST") != 0 ) {
-
-					char to[200];
-					sprintf (to, Path->priv("records/%s.brc"), path);
-
-					int ok=1;
-					if (compat::file_exists(to)) {
-						ok = state("*OVERWRITE?", 1);
-					}
-					if (ok == 1) {
-						copylevel( Path->priv("records/last.brc"), to);
-						return true;
-					}
-
-				}
-				nextframe = SDL_GetTicks();
-			}
-
-			if (Keyboard.Pressed(SDLK_ESCAPE)) {
-				sound::PlayChunk(-1, Media.menuenter, 0);
-				return false;
-			}
-
-
-		} // if
-
-		// drawing section
-
-		if (!drawn) {
-			drawn=true;
-
-			Graphics.clear();
-			drawcanvas();
-
-			float y = Window.height/2.0-40.0;
-			for (int i=0; i<items; i++) {
-				item[i].display(y);
-				y+=45;
-			}
-
-			glFinish();
-			SDL_GL_SwapBuffers();
-		} else SDL_Delay(1);
-
-	}
-
-	return false;
-}
-
-
-
-void menu::loadrecord() {
-	const int items = 2;
-	menutext item[2];
-	item[0].settext("*FILE NAME:");
-	item[1].settext("");
-
-	char path[20+1];
-	path[0]=0;
-	int cursor=0;
-
-	int selection=1;
-
-	item[1].sel = 1.0;
-	item[1].target = 1.0;
-
-	Uint32 stime = SDL_GetTicks();
-	Uint32 nextframe = stime;
-
-	bool ready=false;
-	bool drawn=false;
-
-	while (!ready) {
-		SDL_Delay(1);
-
-		while (SDL_GetTicks() > nextframe) {
-			nextframe += 10;
-			drawn=false;
-
-			canvasphys();
-
-			if (Keyboard.Pressed(SDLK_BACKSPACE) > 0 ) {
-				cursor--;
-				if (cursor<0) cursor=0;
-				path[cursor]='\0';
-
-				item[1].settext(path);
-			}
-
-			char ch = Keyboard.GetAscii();
-
-			if (ch!=0 && ch !='\n' && ch !='\r' && ch != ' ') {
-
-				if (ch >= 'a' && ch <= 'z') ch -= 'a'-'A';
-
-				for (int i=0; i<big_num; i++) {
-					if (big_ch[i]==ch) {
-						if (cursor < 20) {
-							path[cursor]=ch;
-							cursor++;
-							path[cursor]='\0';
-
-							item[1].settext(path);
-
-							break;
-						}
-					}
-				} // for
-
-			} // if
-
-
-			if (Keyboard.Pressed(SDLK_RETURN)) {
-				sound::PlayChunk(-1, Media.menuenter, 0);
-				// check that there is a name
-				if (strlen(path) >= 1) {
-					char buf[1200];
-					sprintf (buf, "%s/records/%s.brc", Path->privdir, path);
-
-					simulate(0, buf);
-					message=0;
-
-					focuscanvas();
-					return;
-				}
-
-			}
-
-			if (Keyboard.Pressed(SDLK_ESCAPE)) {
-				sound::PlayChunk(-1, Media.menuenter, 0);
-				message=0;
-				return;
-			}
-
-		} // if
-
-		// drawing section
-
-		if (!drawn) {
-			drawn=true;
-
-			Graphics.clear();
-
-			float y = Window.height/2.0-40.0;
-			for (int i=0; i<items; i++) {
-				item[i].display(y);
-				y+=45;
-			}
-
-			drawcanvas();
-
-			glFinish();
-			SDL_GL_SwapBuffers();
-		} else SDL_Delay(1);
-
-	}
-
-	message=0;
-	return;
-}
-
-
-void menu::savetimes_player() {
-	FILE *fp = fopen( Path->priv("players.dat"), "w");
-	if (fp) {
-
-#if DEBUG == 1
-		fprintf (stderr, "Saving player data.\n");
-#endif
-
-		for (int i=0; i<6; i++) {
-
-			if (Player[i].inuse) {
-				fprintf (fp, "%s\n", Player[i].name);
-				fprintf (fp, "%d\n", SWAP32(Player[i].tuxfound) );
-				for (int u=0; u<MAXLEVELS; u++) {
-					for (int v=0; v<10; v++) {
-						fprintf (fp, "%f\n", Player[i].times[u][v]);
-					}
-				}
-
-
-			} else {
-				fprintf (fp, "\n");
-				fprintf (fp, "0\n");
-				for (int u=0; u<MAXLEVELS; u++) {
-					for (int v=0; v<10; v++) {
-						fprintf (fp, "%f\n", 0.0);
-					}
-				}
-			}
-		}
-		fclose (fp);
-	} else {
-		fprintf (stderr, "Couldn't open \"%s/players.dat\" for writing.\n", Path->privdir);
-	}
-
-}
-
-
-void menu::savetimes_public() {
-	FILE *fp = fopen( Path->priv("levels.dat"), "w");
-
-	if (fp) {
-
-		for (int i=0; i<levelcount; i++) {
-			fprintf (fp, "%s\n", levelname[i].c_str() );
-			for (int j=0; j<10; j++) {
-				fprintf (fp, "%s %f\n", hi_nicks[i][j].c_str(), hi_times[i][j] );
-			}
-		}
-
-		fclose(fp);
-
-	} else {
-		fprintf (stderr, "Couldn't save \"%s\"\n", Path->priv("levels.dat") );
-	}
-}
-
-
-void menu::allhigh() {
-	Uint32 levels = levelcount;
-
-	menutext item[MAXLEVELS+2];
-
-	char time[MAXLEVELS][200];
-	char nick[MAXLEVELS][200];
-	char list[MAXLEVELS][200];
-
-	item[0].settext("*SCOREBOARD");
-
-	for (int i=0; i<levelcount; i++) {
-		char str[200];
-		float t1 = hi_times[i][0] + 0.001; // rounding ;-)
-
-		sprintf (str, "%s", (char*)levelname[i].c_str() );
-
-		item[i+1].settext( str );
-	}
-
-
-	for (int i=0; i<levelcount; i++) {
-		float t1 = hi_times[i][0]+0.001;
-
-
-		if (t1 < (9*60.0+59.0) ) {
-			sprintf (list[i], "%s %d:%.2d.%.2d", (char*)hi_nicks[i][0].c_str(), (int)(t1/60), (int)(t1)%60, (int)(t1*100.0)%100);
-		} else {
-			sprintf (list[i], "-");
-		}
-
-
-	}
-
-
-	item[levelcount+1].settext("BACK");
-
-
-	int selection = 1;
-
-	float miny = 0;
-	float maxy = (levels+2)*45;
-
-
-	for (int i=1; i<levels+2; i++) {
-		item[i].sel = exp(-2.5*(float)abs(selection-i));
-		item[i].target = item[i].sel;
-	}
-
-	Uint32 stime = SDL_GetTicks();
-	Uint32 nextframe = stime;
-
-	float y=Window.height/2.0-60.0;
-
-	float mvm[50];
-	for (int i=0; i<50; i++) mvm[i]=0.0;
-	int mvmind=0;
-
-	float mvmbig[50];
-	for (int i=0; i<50; i++) mvmbig[i]=0.0;
-	int mvmbigind=0;
-
-	float h = 80.0;
-	bool drawn=false;
-
-	while (1) {
-		Keyboard.HandleInterrupts();
-		SDL_Delay(1);
-
-		while (SDL_GetTicks() > nextframe) {
-			nextframe += 10;
-			drawn=false;
-
-			canvasphys();
-
-			if (Keyboard.Pressed(SDLK_UP) && !Keyboard.Pressed(SDLK_DOWN) ) {
-				sound::PlayChunk(-1, Media.menuselect, 0);
-				if (selection <= 1) {
-					selection += levels;
-					mvmbig[mvmbigind++] = -1.0;
-					y -= levels*h;
-				} else {
-					selection--;
-					mvm[mvmind++] = 1.0;
-					y += h;
-				}
-			}
-			if (Keyboard.Pressed(SDLK_DOWN) && !Keyboard.Pressed(SDLK_UP) ) {
-				sound::PlayChunk(-1, Media.menuselect, 0);
-				if (selection >= levels+1) {
-					selection -= levels;
-					mvmbig[mvmbigind++] = 1.0;
-					y += levels*h;
-				} else {
-					selection++;
-					mvm[mvmind++] = -1.0;
-					y -= h;
-				}
-
-
-			}
-
-			if (mvmind>=50) mvmind=0;
-			if (mvmbigind>=50) mvmbigind=0;
-
-			for (int i=1; i<levels+2; i++) item[i].target = exp(-2.5*(float)abs(selection-i));
-			for (int i=1; i<levels+2; i++) item[i].act();
-
-			if (Keyboard.Pressed(SDLK_RETURN)) {
-				sound::PlayChunk(-1, Media.menuenter, 0);
-				if (selection >= 1 && selection <= levels) {
-
-					scoreboard(selection-1);
-
-					for (int i=1; i<levels+2; i++) item[i].sel = exp(-2.5*(float)abs(selection-i));
-					for (int i=1; i<levels+2; i++) item[i].target = item[i].sel;
-
-
-					nextframe=SDL_GetTicks()+10;
-				} else {
-
-					if ( selection == levels+1 ) {
-						return;
-					}
-
-				}
-			}
-
-			if (Keyboard.Pressed(SDLK_ESCAPE)) {
-				sound::PlayChunk(-1, Media.menuenter, 0);
-				return;
-			}
-
-
-			for (int i=0; i<50; i++) {
-				if (mvm[i] < 0) mvm[i]+=0.02;
-				if (mvm[i] > 0) mvm[i]-=0.02;
-				if (mvmbig[i] < 0) mvmbig[i]+=0.007;
-				if (mvmbig[i] > 0) mvmbig[i]-=0.007;
-			}
-
-		} // if
-
-		// drawing section
-
-		if (!drawn) {
-			drawn=true;
-
-			Graphics.clear();
-			drawcanvas();
-
-			float y2=y;
-
-			while (y2 > Window.height/2.0-60.0+h/2.0) y2 -= h*(levels+1.0);
-			while (y2 < Window.height/2.0-60.0-h*levels-h/2.0) y2 += h*(levels+1.0);
-
-			for (int i=0; i<50; i++) {
-				float x = mvm[i];
-				if (x >= 0.02) y2 -= h/2.0*(1-cos(3.14159*x));
-				if (x <= -0.02) y2 += h/2.0*(1-cos(3.14159*x));
-
-				x = mvmbig[i];
-				if (x >= 0.02) y2 -= levels*h/2.0*(1-cos(3.14159*x));
-				if (x <= -0.02) y2 += levels*h/2.0*(1-cos(3.14159*x));
-			}
-
-			int yellow=0;
-
-			for (int i=0; i<levelcount+2; i++) {
-
-				if (i>=1 && i<=levelcount) {
-					int w = strlen(list[i-1]);
-
-					colortime(i-1, hi_times[i-1][0]);
-					Font.WriteString(list[i-1], Window.width/2-10*w, y2+20, 23);
-					glColor4f(1.0, 1.0, 1.0, 1.0);
-				}
-
-
-				// colorings
-				if (i >= 1 && i <= levels) {
-					if (!cheatmode &&
-						Player[Config.currentplayer].times[i-1][0] < 0.005)
-					{
-						yellow++;
-						if (yellow <= 3) {
-							glColor4f(1.0, 1.0, 0.6, 1.0);
-							item[i].display(y2);
-							glColor4f(1.0, 1.0, 1.0, 1.0);
-						} else {
-							glColor4f(1.0, 0.6, 0.6, 1.0);
-							item[i].display(y2);
-							glColor4f(1.0, 1.0, 1.0, 1.0);
-						}
-					} else {
-						glColor4f(0.6, 1.0, 0.6, 1.0);
-						item[i].display(y2);
-						glColor4f(1.0, 1.0, 1.0, 1.0);
-					}
-				} else {
-					item[i].display(y2);
-				}
-				y2+=h;
-
-			}
-
-			glFinish();
-			SDL_GL_SwapBuffers();
-
-		} else SDL_Delay(1);
-
-	}
-}
-
-
-void menu::viewrecordlist() {
-	vector <menutext>item;
-	vector <string>filename;
-
-	item.push_back( menutext("*SELECT RECORD") );
-
-	int recordcount=0;
-
-	DIR *dir = opendir( Path->priv("records/") );
-	if (!dir) return;
-
-	// read files from "records/"
-
-#if DEBUG == 1
-	fprintf (stderr, "Directory opened.\n");
-#endif
-
-	while(1) {
-		dirent *p = readdir(dir);
-		if (p == NULL) break;
-
-#if DEBUG == 1
-		fprintf (stderr, "Read file. \"%s\"\n", p->d_name);
-#endif
-
-		if (strcmp(p->d_name, ".")!=0 && strcmp(p->d_name, "..")!=0 && strcmp(p->d_name, "last.brc")!=0 ) {
-			if (compat::Str_CheckLastChars(p->d_name, ".brc")) {
-
-#if DEBUG == 1
-				fprintf (stderr, "Read file. \"%s\" 1\n", p->d_name);
-#endif
-
-				string n = string(p->d_name);
-				n = n.substr(0, n.size()-4);
-
-				item.push_back( menutext(n) );
-
-				filename.push_back(string(n));
-
-				recordcount++;
-			}
-
-		}
-
-	}
-	closedir(dir);
-
-	item.push_back(menutext("BACK"));
-
-
-	int selection = 1;
-
-	float miny = 0;
-	float maxy = (recordcount+2)*45;
-
-	for (int i=1; i<recordcount+2; i++) {
-		item[i].sel = exp(-2.5*(float)abs(selection-i));
-		item[i].target = item[i].sel;
-	}
-
-	Uint32 stime = SDL_GetTicks();
-	Uint32 nextframe = stime;
-
-	float y=Window.height/2.0-60.0;
-
-	float mvm[50];
-	for (int i=0; i<50; i++) mvm[i]=0.0;
-	int mvmind=0;
-
-	float mvmbig[50];
-	for (int i=0; i<50; i++) mvmbig[i]=0.0;
-	int mvmbigind=0;
-
-	float h = 45.0;
-	bool drawn=false;
-
-	while (1) {
-		Keyboard.HandleInterrupts();
-		SDL_Delay(1);
-
-		while (SDL_GetTicks() > nextframe) {
-			nextframe += 10;
-			drawn=false;
-
-			canvasphys();
-
-			if (Keyboard.Pressed(SDLK_UP) && !Keyboard.Pressed(SDLK_DOWN) ) {
-				sound::PlayChunk(-1, Media.menuselect, 0);
-				if (selection <= 1) {
-					selection += recordcount;
-					mvmbig[mvmbigind++] = -1.0;
-					y -= recordcount*h;
-				} else {
-					selection--;
-					mvm[mvmind++] = 1.0;
-					y += h;
-				}
-			}
-			if (Keyboard.Pressed(SDLK_DOWN) && !Keyboard.Pressed(SDLK_UP) ) {
-				sound::PlayChunk(-1, Media.menuselect, 0);
-				if (selection >= recordcount+1) {
-					selection -= recordcount;
-					mvmbig[mvmbigind++] = 1.0;
-					y += recordcount*h;
-				} else {
-					selection++;
-					mvm[mvmind++] = -1.0;
-					y -= h;
-				}
-
-
-			}
-
-			if (mvmind>=50) mvmind=0;
-			if (mvmbigind>=50) mvmbigind=0;
-
-			for (int i=1; i<recordcount+2; i++) item[i].target = exp(-2.5*(float)abs(selection-i));
-			for (int i=1; i<recordcount+2; i++) item[i].act();
-
-			if (Keyboard.Pressed(SDLK_RETURN)) {
-				sound::PlayChunk(-1, Media.menuenter, 0);
-				if (selection >= 1 && selection <= recordcount) {
-					char buf[1200];
-					sprintf (buf, "%s/records/%s.brc", Path->privdir,
-						(char*)(filename[selection-1].c_str()) );
-
-					simulate(0, buf);
-
-					for (int i=1; i<recordcount+2; i++) item[i].sel = exp(-2.5*(float)abs(selection-i));
-					for (int i=1; i<recordcount+2; i++) item[i].target = item[i].sel;
-
-					focuscanvas();
-
-					nextframe=SDL_GetTicks()+10;
-				} else {
-
-					if ( selection == recordcount+1 ) {
-						item.clear();
-						filename.clear();
-						return;
-					}
-
-				}
-			}
-
-			if ( Keyboard.Pressed(SDLK_DELETE) || Keyboard.Pressed(SDLK_BACKSPACE) ||
-				Keyboard.Pressed(SDLK_d) )
-			{
-				sound::PlayChunk(-1, Media.menuenter, 0);
-				if (selection >= 1 && selection <= recordcount) {
-					int i = state("*DELETE RECORD?", 0);
-					if (i) {
-						char p[1000];
-						sprintf (p, "%s/records/%s.brc", Path->privdir, filename[selection-1].c_str());
-						remove( p );
-
-#if DEBUG == 1
-						fprintf (stderr, "Trying to delete \"%s\"\n", p);
-#endif
-
-						item.erase( item.begin() + selection  );
-						filename.erase( filename.begin() + selection - 1);
-
-						if ( selection  == recordcount+1 ) {
-							selection--;
-							y+=h;
-						}
-						recordcount--;
-
-						if (selection <= 0) selection += recordcount;
-
-
-					}
-				}
-
-				nextframe = SDL_GetTicks();
-
-			}
-
-
-			if (Keyboard.Pressed(SDLK_ESCAPE)) {
-				sound::PlayChunk(-1, Media.menuenter, 0);
-
-				item.clear();
-				filename.clear();
-				return;
-			}
-
-			for (int i=0; i<50; i++) {
-				if (mvm[i] < 0) mvm[i]+=0.02;
-				if (mvm[i] > 0) mvm[i]-=0.02;
-				if (mvmbig[i] < 0) mvmbig[i]+=0.01;
-				if (mvmbig[i] > 0) mvmbig[i]-=0.01;
-			}
-
-		} // if
-
-		// drawing section
-
-		if (!drawn) {
-			drawn=true;
-
-			Graphics.clear();
-
-			float y2=y;
-
-			while (y2 > Window.height/2.0-60.0+h/2.0) y2 -= h*(recordcount+1.0);
-			while (y2 < Window.height/2.0-60.0-h*recordcount-h/2.0) y2 += h*(recordcount+1.0);
-
-			for (int i=0; i<50; i++) {
-				float x = mvm[i];
-				if (x >= 0.02) y2 -= h/2.0*(1-cos(3.14159*x));
-				if (x <= -0.02) y2 += h/2.0*(1-cos(3.14159*x));
-
-				x = mvmbig[i];
-				if (x >= 0.02) y2 -= recordcount*h/2.0*(1-cos(3.14159*x));
-				if (x <= -0.02) y2 += recordcount*h/2.0*(1-cos(3.14159*x));
-			}
-
-			drawcanvas();
-
-			for (int i=0; i<item.size(); i++) {
-				item[i].display(y2);
-				y2+=h;
-			}
-
-			glFinish();
-			SDL_GL_SwapBuffers();
-		} else SDL_Delay(1);
-	}
-
-}
-
-
-void menu::copylevel(char *from, char *to) {
-	FILE *infile = fopen(from, "rb");
-	FILE *outfile = fopen(to, "wb");
-
-	if (!infile) {
-		fprintf (stderr, "Couldn't open \"%s\" for reading! Critical!\n", from);
-		exit(1);
-	}
-	if (!outfile) {
-		fprintf (stderr, "Couldn't open \"%s\" for writing! Critical!\n", to);
-		exit(1);
-	}
-
-	// copy file
-
-	while(1) {
-		int q = fgetc(infile);
-		if (q==EOF) break;
-		fputc(q, outfile);
-	}
-
-	fclose(outfile);
-	fclose(infile);
-}
-
-void menu::canvasphys() {
-	for (int t=0; t<2; t++) {
+// The flag in the background, common to all menus
+static std::unique_ptr<canvas> blobcanvas;
+static double canvt = 0;
+static double canvalpha = 0;
+
+static void canvasphys() {
+	for (int i=0; i<2; i++) {
 		blobcanvas->settime(canvt);
 		blobcanvas->springs_act(dt);
 		blobcanvas->update(dt);
@@ -3200,27 +107,27 @@ void menu::canvasphys() {
 	if (canvalpha < 0.9) canvalpha += 0.0015;
 }
 
-void menu::drawcanvas() {
+static void drawcanvas() {
+	Graphics.clear(0.225, 0.225, 0.625); // only visible when in no-decoration mode
+
+	Window.Viewarea(75, 50); // m
+	Window.Center(0, 0); // m
 
 	if (Config.decoration == DEC_FULL) {
 		glDisable(GL_BLEND);
 		glDisable(GL_TEXTURE_2D);
 
-		glColor3f(0.35, 0.35, 0.75);
-
 		glBegin(GL_QUADS);
+		glColor3f(0.35, 0.35, 0.75);
 		glVertex2f(0,0);
-		glVertex2f(Window.width-1,0);
-
+		glVertex2f(Window.width,0);
 		glColor3f(0.1, 0.1, 0.5);
-
-		glVertex2f(Window.width-1,Window.height-1);
-		glVertex2f(0,Window.height-1);
+		glVertex2f(Window.width,Window.height);
+		glVertex2f(0,Window.height);
 		glEnd();
 
 		glEnable(GL_TEXTURE_2D);
 		glEnable(GL_BLEND);
-
 
 		glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
 		glColor4f(1.0, 1.0, 1.0, canvalpha);
@@ -3228,503 +135,844 @@ void menu::drawcanvas() {
 		glColor4f(1.0, 1.0, 1.0, 1.0);
 	}
 
-	char str[40];
+	string name = "-", tuxes = "-";
+	if (const player *p = Players.current()) {
+		int found = 0;
+		for (Uint32 bits = p->tuxfound & ALL_TUX; bits; bits >>= 1) found += bits & 1;
+		name = p->name;
+		tuxes = std::to_string(found)+"/6";
+	}
+	Font.WriteString(name, Window.width - (int)name.size()*30-10, 10.0, 30);
+	Font.WriteString(tuxes, Window.width - (int)tuxes.size()*30-10, 40.0, 30);
+}
 
-	if (Config.currentplayer >= 0 && Player[Config.currentplayer].inuse) {
-		sprintf (str, "%s", Player[Config.currentplayer].name);
-		Font.WriteString(str, Window.width - strlen(str)*30-10, 10.0, 30);
+// A list to choose from
+class menu : public screen {
+public:
+	// The first line is at `top` above the middle of the window.
+	menu(float top, float distance = 45) : top(top), distance(distance) {}
 
-		int secrets=0;
-		int sec = Player[Config.currentplayer].tuxfound ^ ALL_TUX ;
-		for (int i=0; i<32; i++) {
-			if (sec & 0x01) secrets++;
-			sec >>=1;
-		}
+	void tick();
+	void draw();
+	void shown() { highlight(); }
 
-		sprintf (str, "%d/6", 6-secrets);
-		Font.WriteString(str, Window.width - strlen(str)*30-10, 40.0, 30);
+protected:
+	virtual void chosen(int i) = 0; // Return on item[i]
+	virtual void escaped() { closed = true; }
+	virtual void keys() {} // others
+	virtual int colourof(int i) { return WHITE; }
 
-	} else {
-		Font.WriteString("-", Window.width - 40, 10.0, 30);
-		Font.WriteString("-", Window.width - 40, 40.0, 30);
+	virtual void moved(int by) {} // selection has changed by one or to the other end
+	virtual void moveanimation() {}
+
+	void add(const string &text) { item.push_back(menutext(text)); }
+	int items() const { return item.size(); }
+	void highlight(); // without animation
+
+	vector<menutext> item;
+	int first = 1; // there is a title before
+	int selection = 1;
+
+	float top, distance;
+};
+
+static float closeness(int a, int b) {
+	return exp(-2.5*abs(a-b));
+}
+
+void menu::highlight() {
+	for (int i=first; i<items(); i++) item[i].sel = item[i].target = closeness(selection, i);
+}
+
+void menu::tick() {
+	canvasphys();
+
+	int by = (Keyboard.Pressed(SDLK_DOWN) != 0) - (Keyboard.Pressed(SDLK_UP) != 0);
+	if (by) {
+		playselect();
+		int old = selection;
+		selection += by;
+		if (selection < first) selection = items()-1;
+		if (selection >= items()) selection = first;
+		moved(selection-old);
 	}
 
+	for (int i=first; i<items(); i++) {
+		item[i].target = closeness(selection, i);
+		item[i].act();
+	}
+	moveanimation();
+
+	if (Keyboard.Pressed(SDLK_RETURN)) {
+		playenter();
+		chosen(selection);
+	} else if (Keyboard.Pressed(SDLK_ESCAPE)) {
+		playenter();
+		escaped();
+	} else keys();
 }
 
-void menu::focuscanvas() {
-	Window.Viewarea(75, 50); // m
-	Window.Center(0, 0); // m
+void menu::draw() {
+	drawcanvas();
+	float y = Window.height/2.0-top;
+	for (int i=0; i<items(); i++) {
+		setcolour(colourof(i));
+		item[i].display(y);
+		y += distance;
+	}
+	setcolour(WHITE);
 }
 
-void menu::reloadcanvas() {
-	blobcanvas->reloadtexture();
-}
-void menu::unloadcanvas() {
-	blobcanvas->unloadtexture();
+// A long list that moves, while the selected line stays in the middle. At either
+// end it goes on with the other.
+class scrollmenu : public menu {
+public:
+	scrollmenu(float distance, float slowness) : menu(60, distance), slowness(slowness) {}
+
+	void draw();
+
+protected:
+	virtual void drawextra(int i, float y) {}
+
+	void moved(int by) {
+		moves.push_back({(float)(by*distance), 1.0f, abs(by) > 1 ? slowness : 0.02f});
+	}
+	void moveanimation() {
+		for (size_t i=0; i<moves.size(); i++) moves[i].left -= moves[i].step;
+		while (!moves.empty() && moves[0].left <= 0) moves.erase(moves.begin());
+	}
+
+	void setitems(const string &title, const vector<string> &lines) {
+		item.clear();
+		add(title);
+		for (size_t i=0; i<lines.size(); i++) add(lines[i]);
+		add("BACK");
+	}
+
+private:
+	struct move {
+		float distance;
+		float left; // 1 to 0
+		float step;
+	};
+	vector<move> moves;
+	float slowness;
+};
+
+void scrollmenu::draw() {
+	drawcanvas();
+
+	float y = Window.height/2.0-top - (selection-1)*distance;
+	for (size_t i=0; i<moves.size(); i++) {
+		if (moves[i].left > 0) y += moves[i].distance/2.0*(1-cos(3.14159*moves[i].left));
+	}
+
+	for (int i=0; i<items(); i++, y += distance) {
+		if (y < -60 || y > Window.height+60) continue;
+		drawextra(i, y);
+		setcolour(colourof(i));
+		item[i].display(y);
+	}
+	setcolour(WHITE);
 }
 
-void menu::loadtimes_public() {
-	FILE *fp = fopen(Path->priv("levels.dat"), "r");
-	if (!fp) {
-		// copy levels.dat to private/
-		string origpath = Path->data("defaults/private/levels.dat");
-		string newpath = Path->priv("levels.dat");
+// Yes or no
+class question : public menu {
+public:
+	// The answer is 1 for yes, 0 for no and `escape` for Escape.
+	question(const string &text, bool preset, int escape, std::function<void(int)> answered, float top = 60) :
+		menu(top), escape(escape), answered(answered)
+	{
+		add(text);
+		add("YES");
+		add("NO");
+		selection = preset ? 1 : 2;
+	}
 
-		Path->copyfile( (char*)origpath.c_str(), (char*)newpath.c_str() );
-#if DEBUG == 1
-		fprintf (stderr, "Copied \"%s\" to \"%s\".\n", origpath.c_str(), newpath.c_str() );
+private:
+	void answer(int a) {
+		closed = true;
+		answered(a);
+	}
+	void chosen(int i) { answer(i == 1); }
+	void escaped() { answer(escape); }
+	void keys() {
+		if (Keyboard.Pressed(SDLK_y)) {
+			playenter();
+			answer(1);
+		} else if (Keyboard.Pressed(SDLK_n)) {
+			playenter();
+			answer(0);
+		}
+	}
+
+	int escape;
+	std::function<void(int)> answered;
+};
+
+// Asks for a name
+class nameinput : public menu {
+public:
+	// Goes on asking until `entered` returns true.
+	nameinput(const string &title, size_t maxlen, const string &without, std::function<bool(const string&)> entered) :
+		menu(40), maxlen(maxlen), without("`"+without), entered(entered)
+	{
+		add(title);
+		add("");
+		SDL_StartTextInput();
+#ifdef __EMSCRIPTEN__
+		web_asktext(title.c_str()+1, maxlen);
+#endif
+	}
+	~nameinput() {
+		SDL_StopTextInput();
+#ifdef __EMSCRIPTEN__
+		web_asktext("", 0);
+#endif
+	}
+
+	void tick() {
+		canvasphys();
+		string &text = item[1].text;
+
+#ifdef __EMSCRIPTEN__
+		string answer;
+		int done = web_gettext(&answer);
+		if (done) {
+			text.clear();
+			append(answer);
+			if (done < 0) {
+				playenter();
+				closed = true;
+			} else enter();
+			return;
+		}
 #endif
 
-		fp = fopen(Path->priv("levels.dat"), "r");
+		if (Keyboard.Pressed(SDLK_BACKSPACE)) {
+			playselect();
+			if (!text.empty()) text.erase(text.size()-1);
+		}
+		if (!Keyboard.Typed().empty()) {
+			playselect();
+			append(Keyboard.Typed());
+		}
+
+		if (Keyboard.Pressed(SDLK_RETURN)==1) enter();
+		else if (Keyboard.Pressed(SDLK_ESCAPE)==1) {
+			playenter();
+			closed = true;
+		}
 	}
 
-	if (fp) {
-		char str[200];
-		char str2[200];
-		float time=0.0;
+private:
+	void append(const string &s) {
+		string &text = item[1].text;
+		for (char ch : s) {
+			if (ch >= 'a' && ch <= 'z') ch += 'A'-'a';
+			if (font::has(ch) && without.find(ch) == string::npos && text.size() < maxlen) text += ch;
+		}
+	}
+	void enter() {
+		playenter();
+		if (!item[1].text.empty() && entered(item[1].text)) closed = true;
+#ifdef __EMSCRIPTEN__
+		else web_asktext(item[0].text.c_str()+1, maxlen);
+#endif
+	}
+	void chosen(int) {}
 
-		char *u=0;
-		int s=0;
+	size_t maxlen;
+	string without; // these characters
+	std::function<bool(const string&)> entered;
+};
 
-		levelcount = 0;
-		while (levelcount < MAXLEVELS) {
+// ---------------------------------------------------------------------------
+// Players
 
-			u = fgets(str, 40, fp);
-			if (u == str) {
-				s = sscanf(str, "%s\n", str2);
-				if (s != 1) { // seems that we're having all the levels already then.
-					break;
-				}
+class selectplayer : public menu {
+public:
+	selectplayer(std::function<void()> selected) : menu(140), selected(selected) {
+		add("*SELECT PLAYER:");
+		for (int i=0; i<MAXPLAYERS; i++) add("");
+		add("BACK");
+		if (Config.currentplayer >= 0) selection = Config.currentplayer+1;
+	}
 
-				levelname[levelcount] = str2;
-			} else {
-				break;
+	void shown() {
+		for (int i=0; i<MAXPLAYERS; i++) {
+			const player &p = Players.Player[i];
+			item[i+1].text = p.inuse ? p.name : "ENTER NAME";
+		}
+		highlight();
+	}
+
+	const char *touchkeys() { return "delete"; }
+
+private:
+	void chosen(int i) {
+		int num = i-1;
+		if (num >= MAXPLAYERS) closed = true;
+		else if (Players.Player[num].inuse) {
+			Config.currentplayer = num;
+			closed = true;
+			if (selected) selected();
+		} else openscreen(new nameinput("*ENTER NAME:", NICK_MAXLEN, "", [num](const string &name) {
+			if (name == "IDDQD") { // cheat
+				sound::PlayChunk(-1, Media.roarr, 0);
+				Players.cheatmode = true;
+				return true;
 			}
+			for (const player &p : Players.Player) if (p.inuse && p.name == name) return false;
+			Players.setname(num, name);
+			savesettings();
+			return true;
+		}));
+	}
 
-			for (int j=0; j<10; j++) {
-				u = fgets(str, 40, fp);
-				if (u == str) {
-					s = sscanf(str, "%s %f\n", str2, &time);
-					if (s != 2) {
-						fprintf (stderr, "Error in \"%s\". Critical!\n", Path->priv("levels.dat") );
-						exit(1);
+	void keys() {
+		int num = selection-1;
+		if (!Keyboard.Pressed(SDLK_DELETE) && !Keyboard.Pressed(SDLK_BACKSPACE) && !Keyboard.Pressed(SDLK_d)) return;
+		if (num >= MAXPLAYERS || !Players.Player[num].inuse) return;
+
+		openscreen(new question("DELETE \""+Players.Player[num].name+"\"?", false, 0, [num](int yes) {
+			if (!yes) return;
+			Players.erase(num);
+			savesettings();
+		}, 40));
+	}
+
+	std::function<void()> selected;
+};
+
+// ---------------------------------------------------------------------------
+// Scores
+
+class scoreboard : public menu {
+public:
+	scoreboard(int level) : menu(0), level(level) {
+		add("");
+		add("BACK");
+	}
+
+	void tick() {
+		canvasphys();
+
+		int by = (Keyboard.Pressed(SDLK_RIGHT) != 0) - (Keyboard.Pressed(SDLK_LEFT) != 0);
+		if (by) {
+			int levels = Players.levels.size();
+			playselect();
+			level = (level+by+levels)%levels;
+		}
+		if (Keyboard.Pressed(SDLK_RETURN) || Keyboard.Pressed(SDLK_ESCAPE)) {
+			playenter();
+			closed = true;
+		}
+	}
+
+	void draw() {
+		drawcanvas();
+
+		const levelinfo &lev = Players.levels[level];
+		const player *p = Players.current();
+		const float s = 15.0;
+		const float x = Window.width/2-312;
+
+		for (int i=0; i<TIMES; i++) {
+			float y = Window.height/2-160+30*i;
+
+			setcolour(WHITE);
+			Font.WriteString( (i<9 ? " " : "")+std::to_string(i+1)+".", x, y, s+0.5 );
+
+			entry(lev.times[i] < NOTIME, lev.times[i], lev.nicks[i], x+3*s, y, s);
+
+			double own = p ? p->times[level][i] : 0;
+			entry(own > 0.008, own, p ? p->name : "", x+23*s, y, s);
+		}
+		setcolour(WHITE);
+
+		item[0].text = lev.name;
+		item[0].display(Window.height/2-200);
+		item[1].sel = 1.0;
+		item[1].display(Window.height/2+200);
+	}
+
+private:
+	void entry(bool exists, double time, const string &nick, float x, float y, float s) {
+		setcolour(exists ? colouroftime(level, time) : WHITE);
+		Font.WriteString( exists ? timestring(time) : "-", x, y, s+0.5 );
+		Font.WriteString( exists ? nick : "-", x+8*s, y, s+0.5 );
+	}
+	void chosen(int) {}
+
+	int level;
+};
+
+static vector<string> levelnames() {
+	vector<string> names;
+	for (const levelinfo &lev : Players.levels) names.push_back(lev.name);
+	return names;
+}
+
+class allhigh : public scrollmenu {
+public:
+	allhigh() : scrollmenu(80, 0.007) {
+		setitems("*SCOREBOARD", levelnames());
+	}
+
+private:
+	void chosen(int i) {
+		if (i == items()-1) closed = true;
+		else openscreen(new scoreboard(i-1));
+	}
+	int colourof(int i) {
+		return i >= 1 && i < items()-1 ? Players.lock(i-1) : WHITE;
+	}
+	void drawextra(int i, float y) {
+		if (i < 1 || i >= items()-1) return;
+		const levelinfo &lev = Players.levels[i-1];
+		string best = "-";
+		if (lev.times[0] < NOTIME) best = lev.nicks[0]+" "+timestring(lev.times[0]);
+		setcolour(colouroftime(i-1, lev.times[0]));
+		Font.WriteString(best, Window.width/2-10*(int)best.size(), y+20, 23);
+	}
+};
+
+// ---------------------------------------------------------------------------
+// Replays
+
+class recordlist : public scrollmenu {
+public:
+	recordlist() : scrollmenu(45, 0.01) {
+		vector<string> names;
+		if (DIR *dir = opendir( Path->priv("records").c_str() )) {
+			while (dirent *p = readdir(dir)) {
+				string n = p->d_name;
+				if (n.size() <= 4 || n.compare(n.size()-4, 4, ".brc") != 0 || n == "last.brc") continue;
+				names.push_back(n.substr(0, n.size()-4));
+			}
+			closedir(dir);
+		}
+		std::sort(names.begin(), names.end());
+		setitems("*SELECT RECORD", names);
+	}
+
+	const char *touchkeys() { return "delete"; }
+
+private:
+	string file(int i) { return "records/"+item[i].text+".brc"; }
+
+	void chosen(int i) {
+		if (i == items()-1) closed = true;
+		else openscreen(newreplay( Path->priv(file(i)) ));
+	}
+
+	void keys() {
+		if (!Keyboard.Pressed(SDLK_DELETE) && !Keyboard.Pressed(SDLK_BACKSPACE) && !Keyboard.Pressed(SDLK_d)) return;
+		if (selection == items()-1) return;
+
+		playenter();
+		openscreen(new question("*DELETE RECORD?", false, 0, [this](int yes) {
+			if (!yes) return;
+			Path->remove(file(selection));
+			item.erase(item.begin()+selection);
+			if (selection == items()-1 && selection > 1) selection--;
+		}));
+	}
+};
+
+// ---------------------------------------------------------------------------
+// Playing
+
+class levelstats : public menu {
+public:
+	levelstats(int level, std::function<void(int)> left) : menu(125), level(level), left(left) {
+		add("");
+		for (const char *s : {"PLAY", "PLAY NEXT", "REPLAY LAST", "SAVE REPLAY", "SCOREBOARD", "BACK"}) add(s);
+		settitle();
+	}
+
+	void draw() {
+		menu::draw();
+		if (message == MSG_NOTHING) return;
+
+		string s = timestring(time);
+		if (message == MSG_RECORD) s = "TOP SCORE: "+s;
+		if (message == MSG_TOPTEN) s = "HIGH SCORE: "+s;
+		if (message == MSG_FAILED) s = "YOU FAILED";
+
+		setcolour(message == MSG_FAILED ? WHITE : colouroftime(level, time));
+		Font.WriteString(s, Window.width/2-15*(int)s.size(), Window.height/2+180, 30 );
+		setcolour(WHITE);
+	}
+
+private:
+	enum { PLAY = 1, NEXT, REPLAY, SAVE, SCORES, BACK };
+
+	void settitle() {
+		item[0].text = "*"+Players.levels[level].name;
+	}
+
+	// GREY if there is none, RED if locked
+	int nextlevel() {
+		if (level+1 >= (int)Players.levels.size()) return GREY;
+		int missing = 0;
+		for (int i=0; i<=level; i++) if (!Players.played(i)) missing++;
+		if (missing >= 3) return RED;
+		return Players.played(level+1) ? GREEN : YELLOW;
+	}
+
+	int colourof(int i) {
+		if (i == PLAY) return Players.played(level) ? GREEN : YELLOW;
+		if (i == NEXT) return nextlevel();
+		if ( (i == REPLAY || i == SAVE) && !lastrecord ) return GREY;
+		if (i == SCORES) {
+			const player *p = Players.current();
+			return p && p->times[level][0] > 0.005 ? colouroftime(level, p->times[level][0]) : RED;
+		}
+		return WHITE;
+	}
+
+	void escaped() {
+		closed = true;
+		left(level);
+	}
+
+	void chosen(int i) {
+		switch (i) {
+			case PLAY:
+				message = MSG_NOTHING;
+				openscreen(newrace(level, [this](int msg, double t) {
+					message = msg;
+					time = t;
+					lastrecord = true;
+					if (message != MSG_FAILED && !offered && nextlevel() == YELLOW) {
+						offered = true;
+						selection = NEXT;
 					}
-					hi_times[levelcount][j] = time;
-					hi_nicks[levelcount][j] = str2;
-				}
-			}
-
-			levelcount++;
-
-
-		}
-
-		fclose(fp);
-
-	} else {
-		fprintf (stderr, "Couldn't open \"%s/level.dat\". Critical!\n", Path->privdir);
-		exit(1);
-	}
-}
-
-void menu::controls() {
-	const int items = 11;
-	menutext item[items]={ menutext("*CONTROLS"), menutext("THRUST"), menutext("REVERSE"),
-		menutext("C-CWISE"), menutext("CWISE"), menutext("JUMP"), menutext("TURN"),
-		menutext("ZOOM IN"), menutext("ZOOM OUT"), menutext("PAUSE"), menutext("BACK") };
-
-	int selection=1;
-
-	for (int i=1; i<items; i++) {
-		item[i].sel = exp(-2.5*(float)abs(selection-i));
-		item[i].target = item[i].sel;
-	}
-
-	Uint32 stime = SDL_GetTicks();
-	Uint32 nextframe = stime + 10;
-
-	bool ready=false;
-	bool drawn=false;
-
-	while (!ready) {
-		Keyboard.HandleInterrupts();
-		SDL_Delay(1);
-
-		while (SDL_GetTicks() > nextframe) {
-			nextframe += 10;
-			drawn=false;
-
-			canvasphys();
-
-			if (Keyboard.Pressed(SDLK_UP) && !Keyboard.Pressed(SDLK_DOWN) ) {
-				sound::PlayChunk(-1, Media.menuselect, 0);
-				selection--;
-				if (selection < 1) selection += items-1;
-			}
-			if (Keyboard.Pressed(SDLK_DOWN) && !Keyboard.Pressed(SDLK_UP) ) {
-				sound::PlayChunk(-1, Media.menuselect, 0);
-				selection++;
-				if (selection >= items) selection -= items-1;
-			}
-
-			for (int i=1; i<items; i++) item[i].target = exp(-2.5*(float)abs(selection-i));
-			for (int i=1; i<items; i++) item[i].act();
-
-			if (Keyboard.Pressed(SDLK_RETURN)) {
-				sound::PlayChunk(-1, Media.menuenter, 0);
-
-				switch(selection) {
-					case 1: // thrust
-						setkey( KEY_THRUST, "*THRUST KEY?" );
-					break;
-					case 2: // reverse
-						setkey( KEY_REVERSE, "*REVERSE KEY?" );
-					break;
-					case 3: // couner-clockwise
-						setkey( KEY_CCW, "*C-CWISE KEY?" );
-					break;
-					case 4: // clockwise
-						setkey( KEY_CW, "*CWISE KEY?" );
-					break;
-					case 5: // jump
-						setkey( KEY_JUMP, "*JUMP KEY?" );
-					break;
-					case 6: // turn
-						setkey( KEY_TURN, "*TURN KEY?" );
-					break;
-					case 7: // zoom in
-						setkey( KEY_ZOOMIN, "*ZOOM IN KEY?" );
-					break;
-					case 8: // zoom out
-						setkey( KEY_ZOOMOUT, "*ZOOM OUT KEY?" );
-					break;
-					case 9: // pause
-						setkey( KEY_PAUSE, "*PAUSE KEY?" );
-					break;
-					case 10: // back
-						return;
-					break;
-					default:
-						return;
-				}
-
-				for (int i=1; i<items; i++) item[i].sel = exp(-2.5*(float)abs(selection-i));
-				for (int i=1; i<items; i++) item[i].target = item[i].sel;
-
-				nextframe=SDL_GetTicks()+10;
-
-			}
-
-			if (Keyboard.Pressed(SDLK_ESCAPE)) {
-				sound::PlayChunk(-1, Media.menuenter, 0);
-				return;
-			}
-
-
-		} // if
-
-		// drawing section
-
-		if (!drawn) {
-			drawn=true;
-
-			Graphics.clear();
-			drawcanvas();
-
-			float y = Window.height/2.0-156.0;
-			for (int i=0; i<items; i++) {
-				item[i].display(y);
-				y+=33;
-			}
-
-			glFinish();
-			SDL_GL_SwapBuffers();
-		} else SDL_Delay(1);
-
-	}
-}
-
-
-void menu::setkey( int num, char *dsc ){
-	menutext item[2]={ menutext(dsc), menutext( Keyboard.getkeyname( Config.keys[num] ) ) };
-
-	Uint32 stime = SDL_GetTicks();
-	Uint32 nextframe = stime + 10;
-
-	bool ready=false;
-	bool drawn=false;
-
-	while (!ready) {
-		Keyboard.HandleInterrupts();
-		SDL_Delay(1);
-
-
-		while (SDL_GetTicks() > nextframe) {
-			nextframe += 10;
-			drawn=false;
-
-			canvasphys();
-
-			for (Uint16 i=0; i<SDLK_LAST; i++) {
-				int p = Keyboard.Pressed(i);
-				if (p) {
-					sound::PlayChunk(-1, Media.menuenter, 0);
-
-					if (i==SDLK_ESCAPE) return;
-					Config.keys[num] = i;
-
-					return;
-				}
-			}
-
-		}
-
-
-		// drawing section
-
-		if (!drawn) {
-			drawn=true;
-
-			Graphics.clear();
-
-			drawcanvas();
-
-			float y = Window.height/2.0-40.0;
-			for (int i=0; i<2; i++) {
-				item[i].display(y);
-				y+=45;
-			}
-
-			glFinish();
-			SDL_GL_SwapBuffers();
-		} else SDL_Delay(1);
-
-	}
-
-	return;
-}
-/*
-void menu::netscores() {
-
-#if NETWORK == 1
-
-	// Ask about watching
-	int watch = state("*MAKE PUBLIC?", 1);
-	if (watch == -1) return;
-
-
-	// Open network interface:
-	handler Handler;
-	Handler.start();
-	Handler.udp_open(0);
-
-	// resolve server address
-	IPaddress servaddress;
-	if ( SDLNet_ResolveHost(&servaddress, "bloboats.dy.fi", 4012) != 0) {
-		fprintf (stderr, "Couldn't resolve host.\n");
-		Handler.udp_close();
-		Handler.stop();
-
-		return;
-	}
-
-	SDLNet_UDP_Bind( Handler.get_sock(), 0, &servaddress);
-
-	// send levels
-
-	Uint32 c = Config.newtimes;
-
-	for (int i=0; i<levelcount; i++, c>>=1) {
-
-#if DEBUG == 1
-		fprintf (stderr, "Testing whether to send the best time of level %d.\n");
-#endif
-
-		if (c & 1) { // not sent yet
-			float time = hi_times[i][0];
-
-			if ( time <= 3*rank_times[i][0] ) { // < 3 x green time, send!
-#if DEBUG == 1
-				fprintf (stderr, "Sending the best time of level %d.\n", i);
-#endif
-
-				char path[500];
-				sprintf(path, "%s/ghost/meri%d.brc", Path->privdir, i);
-
-				FILE *fp = fopen(path, "rb");
-				if (!fp) continue;
-
-				// read the file to a buffer
-				Uint8 f[2048];
-				Uint32 size=0;
-				int p=0;
-				for (; size<2048, (p = fgetc(fp)) != EOF; size++) {
-					f[size] = (Uint8) p;
-				}
-
-				// make condition
-				condition sfile (SENDFILE, NO_REQ, NO_VAR_LIST);
-
-				sfile.add_uint16(size+1);
-
-				sfile.add_uint8( (Uint8)watch );
-
-				for (int k=0; k<size; k++) {
-					sfile.add_uint8(f[k]);
-				}
-
-				Handler.stack_add(&sfile, 0);
-
-
-			}
-
+				}));
+			break;
+			case NEXT:
+				if (nextlevel() == RED || nextlevel() == GREY) break;
+				level++;
+				settitle();
+				message = MSG_NOTHING;
+				lastrecord = false;
+				offered = false;
+				selection = PLAY;
+				highlight();
+			break;
+			case REPLAY:
+				if (lastrecord) openscreen(newreplay( Path->priv("records/last.brc") ));
+			break;
+			case SAVE:
+				if (lastrecord) openscreen(new nameinput("*FILE NAME:", 20, "/\\:?\"", [](const string &name) { return saverecord(name); }));
+			break;
+			case SCORES:
+				openscreen(new scoreboard(level));
+			break;
+			case BACK:
+				escaped();
+			break;
 		}
 	}
 
-	Config.newtimes = 0;
-
-	if (Handler.send(0) < 0) {
-		fprintf (stderr, "Error: %s\n", SDLNet_GetError() );
-		exit(1);
+	static void copyrecord(const string &file) {
+		if (Path->copyfile(Path->priv("records/last.brc"), Path->priv(file))) Path->saved(file);
 	}
 
-	SDLNet_UDP_Unbind(Handler.get_sock(), 0);
+	// returns whether the name will do
+	static bool saverecord(const string &name) {
+		if (name == "LAST" || name[0] == '.') return false;
 
-	Handler.udp_close();
-	Handler.stop();
+		string file = "records/"+name+".brc";
+		if (Path->exists(Path->priv(file))) {
+			openscreen(new question("*OVERWRITE?", true, 0, [file](int yes) {
+				if (yes) copyrecord(file);
+			}));
+		} else copyrecord(file);
+		return true;
+	}
+
+	int level;
+	std::function<void(int)> left; // gets the level of the last game
+
+	int message = MSG_NOTHING; // about the last game
+	double time = 0;
+	bool lastrecord = false; // there is a recording of it
+	bool offered = false; // to play the next level
+};
+
+class playgame : public scrollmenu {
+public:
+	playgame() : scrollmenu(45, 0.01) {
+		setitems("*SELECT LEVEL", levelnames());
+	}
+
+private:
+	int colourof(int i) {
+		return i >= 1 && i < items()-1 ? Players.lock(i-1) : WHITE;
+	}
+	void chosen(int i) {
+		if (i == items()-1) closed = true;
+		else if (Players.lock(i-1) != 2) {
+			openscreen(new levelstats(i-1, [this](int level) { selection = level+1; }));
+		}
+	}
+};
+
+// ---------------------------------------------------------------------------
+// Options
+
+class decoration : public menu {
+public:
+	decoration() : menu(62.5) {
+		for (const char *s : {"*DECORATION?", "YES", "NO", "NEGATIVE"}) add(s);
+		selection = 3-Config.decoration;
+	}
+
+private:
+	void chosen(int i) {
+		Config.decoration = 3-i;
+		closed = true;
+	}
+};
+
+#ifndef __EMSCRIPTEN__
+class resolution : public menu {
+public:
+	resolution() : menu(156, 35) {
+		add("*RESOLUTION:");
+
+		int display = Window.Display(), w, h;
+		Window.Size(&w, &h);
+		bool found = false;
+		SDL_DisplayMode mode;
+		for (int i=0; i<SDL_GetNumDisplayModes(display) && sizes.size() < 10; i++) {
+			if (SDL_GetDisplayMode(display, i, &mode) != 0) continue;
+			std::pair<int,int> size(mode.w, mode.h);
+			// Menu doesn't fit
+			if (mode.w < 800 || mode.h < 600) continue;
+			if (std::find(sizes.begin(), sizes.end(), size) != sizes.end()) continue; // other refresh rate
+
+			sizes.push_back(size);
+			add(std::to_string(mode.w)+" X "+std::to_string(mode.h));
+
+			// the saved size, unless the window has another one of these
+			bool real = mode.w == w && mode.h == h;
+			if (real || (!found && mode.w == Config.reswidth && mode.h == Config.resheight)) selection = sizes.size();
+			if (real) found = true;
+		}
+		add("");
+		add("BACK");
+	}
+
+	void draw() {
+		item[items()-2].text = Config.fullscreen ? "WINDOWED" : "FULLSCREEN";
+		menu::draw();
+	}
+
+private:
+	void chosen(int i) {
+		if (i == items()-1) closed = true;
+		else if (i == items()-2) Window.ToggleFullscreen();
+		else {
+			Config.reswidth = sizes[i-1].first;
+			Config.resheight = sizes[i-1].second;
+			Window.ApplyMode();
+			closed = true;
+		}
+	}
+
+	vector<std::pair<int,int>> sizes;
+};
 #endif
-}
-*/
-void menu::selectmusic(int i) {
 
-#if DEBUG == 1
-	fprintf (stderr, "Selecting music from %d to %d.\n", Config.music, i);
+class pickkey : public menu {
+public:
+	pickkey(int key, const string &name) : menu(40), key(key) {
+		add("*"+name+" KEY?");
+		add(Keyboard.getkeyname(Config.keys[key]));
+	}
+
+	void shown() {}
+
+	void tick() {
+		canvasphys();
+		SDL_Keycode pressed = Keyboard.AnyPressed();
+		if (!pressed) return;
+		playenter();
+		if (pressed != SDLK_ESCAPE) Config.keys[key] = pressed;
+		closed = true;
+	}
+
+private:
+	void chosen(int) {}
+
+	int key;
+};
+
+class controls : public menu {
+public:
+	controls() : menu(156, 33) {
+		add("*CONTROLS");
+		for (int i=0; i<KEYS; i++) add(name(i)); // in the order of the KEY_ values
+		add("BACK");
+	}
+
+private:
+	static const char *name(int key) {
+		static const char *names[KEYS] = {
+			"THRUST", "REVERSE", "C-CWISE", "CWISE", "JUMP", "TURN", "ZOOM IN", "ZOOM OUT", "PAUSE"
+		};
+		return names[key];
+	}
+	void chosen(int i) {
+		if (i == items()-1) closed = true;
+		else openscreen(new pickkey(i-1, name(i-1)));
+	}
+};
+
+class soundoptions : public menu {
+public:
+	soundoptions() : menu(40) {
+		add("*SOUND OPTIONS:");
+		add("");
+		add("");
+		add("BACK");
+	}
+
+	void draw() {
+		item[1].text = volume("MUSICVOL ", Config.musicvol);
+		item[2].text = volume("SOUNDVOL ", Config.soundvol);
+		menu::draw();
+	}
+
+private:
+	static string volume(const char *name, int n) {
+		return name+std::to_string(n)+(n < 10 ? " " : "");
+	}
+	void chosen(int i) {
+		if (i == 3) closed = true;
+	}
+	void keys() {
+		int by = (Keyboard.Pressed(SDLK_RIGHT) != 0) - (Keyboard.Pressed(SDLK_LEFT) != 0);
+		if (!by) return;
+		playselect();
+		if (selection == 1) {
+			Config.musicvol = std::min(10, std::max(0, Config.musicvol+by));
+			sound::MusicVolume( (int)(12.8*Config.musicvol) );
+		}
+		if (selection == 2) {
+			Config.soundvol = std::min(10, std::max(0, Config.soundvol+by));
+			sound::ChannelVolume(-1, (int)(12.8*Config.soundvol) );
+		}
+	}
+};
+
+class options : public menu {
+public:
+	options() : menu(142.5) {
+		add("*OPTIONS");
+#ifdef __EMSCRIPTEN__
+		add("FULLSCREEN");
+#else
+		add("RESOLUTION");
 #endif
+		for (const char *s : {"SHOW GHOST", "DECORATION", "CONTROLS", "SOUND OPTIONS", "BACK"}) add(s);
+	}
 
-	if (i<0 || i >= NUM_MUSIC) return;
-	if (Config.music == i) {
-		return;
-	} else { // changing music
-		sound::FadeOutMusic(500);
-
-		sound::FadeInMusic_select(Media.music[i], -1, 500);
-
-#if SOUND == 1
-		Mix_HookMusicFinished(sound::FadeInMusic);
+private:
+	void escaped() {
+		Config.save();
+		closed = true;
+	}
+	void chosen(int i) {
+		switch (i) {
+			case 1:
+#ifdef __EMSCRIPTEN__
+				web_togglefullscreen();
+#else
+				openscreen(new resolution);
 #endif
-
-		Config.music = i;
-
+			break;
+			case 2:
+				openscreen(new question("*SHOW GHOST?", Config.showghost, -1, [](int answer) {
+					if (answer >= 0) Config.showghost = answer;
+				}));
+			break;
+			case 3:
+				openscreen(new decoration);
+			break;
+			case 4:
+				openscreen(new controls);
+			break;
+			case 5:
+				openscreen(new soundoptions);
+			break;
+			case 6:
+				escaped();
+			break;
+		}
 	}
-}
+};
 
-void menu::soundoptions() {
-	const int items = 4;
-	menutext item[items]={ menutext("*SOUND OPTIONS:"), menutext(""), menutext(""), menutext("BACK") };
+// ---------------------------------------------------------------------------
 
-	int selection=1;
+class mainmenu : public menu {
+public:
+	mainmenu() : menu(60) {
+		for (const char *s : {"PLAY GAME", "SELECT PLAYER", "VIEW RECORDS", "SCOREBOARD", "OPTIONS"}) add(s);
+#ifndef __EMSCRIPTEN__
+		add("QUIT");
+#endif
+		first = selection = 0;
 
-	for (int i=1; i<items; i++) {
-		item[i].sel = exp(-2.5*(float)abs(selection-i));
-		item[i].target = item[i].sel;
+		// Play music and set volumes
+		if (Config.music < 0 || Config.music >= NUM_MUSIC) Config.music = 0;
+		sound::MusicVolume( (int)(12.8*Config.musicvol) );
+		sound::ChannelVolume(-1, (int)(12.8*Config.soundvol) );
+		Media.PlayMusic(Config.music);
+
+		SDL_ShowCursor(SDL_DISABLE);
+
+		blobcanvas.reset(new canvas( vec(-10.0, 25.0), 30.0, 30.0*0.43, 15, 15, "images/bloboats.png" ));
 	}
+	~mainmenu() { blobcanvas.reset(); }
 
-	Uint32 stime = SDL_GetTicks();
-	Uint32 nextframe = stime + 10;
-
-	bool ready=false;
-	bool drawn=false;
-
-	while (!ready) {
-		Keyboard.HandleInterrupts();
-		SDL_Delay(1);
-
-		while (SDL_GetTicks() > nextframe) {
-			nextframe += 10;
-			drawn=false;
-
-			canvasphys();
-
-			if (Keyboard.Pressed(SDLK_UP) && !Keyboard.Pressed(SDLK_DOWN) ) {
-				sound::PlayChunk(-1, Media.menuselect, 0);
-				selection--;
-				if (selection < 1) selection += items-1;
-			}
-			if (Keyboard.Pressed(SDLK_DOWN) && !Keyboard.Pressed(SDLK_UP) ) {
-				sound::PlayChunk(-1, Media.menuselect, 0);
-				selection++;
-				if (selection >= items) selection -= items-1;
-			}
-
-			for (int i=1; i<items; i++) item[i].target = exp(-2.5*(float)abs(selection-i));
-			for (int i=1; i<items; i++) item[i].act();
-
-			if (Keyboard.Pressed(SDLK_RETURN)) {
-				sound::PlayChunk(-1, Media.menuenter, 0);
-				if (selection == 3) return;
-			}
-
-			if (Keyboard.Pressed(SDLK_LEFT) && !Keyboard.Pressed(SDLK_RIGHT) ) {
-				sound::PlayChunk(-1, Media.menuselect, 0);
-				if (selection == 1) { // less music volume
-					Config.musicvol -= 1;
-					if (Config.musicvol < 0) Config.musicvol = 0;
-					sound::MusicVolume( (int)(12.8*Config.musicvol) );
-				}
-				if (selection == 2) { // less sound volume
-					Config.soundvol -= 1;
-					if (Config.soundvol < 0) Config.soundvol = 0;
-					sound::SoundVolume( (int)(12.8*Config.soundvol) );
-				}
-			}
-			if (Keyboard.Pressed(SDLK_RIGHT) && !Keyboard.Pressed(SDLK_LEFT) ) {
-				sound::PlayChunk(-1, Media.menuselect, 0);
-				if (selection == 1) { // less music volume
-					Config.musicvol += 1;
-					if (Config.musicvol >= 10) Config.musicvol = 10;
-					sound::MusicVolume( (int)(12.8*Config.musicvol) );
-				}
-				if (selection == 2) { // less sound volume
-					Config.soundvol += 1;
-					if (Config.soundvol >= 10) Config.soundvol = 10;
-					sound::SoundVolume( (int)(12.8*Config.soundvol) );
-				}
-			}
-
-
-			if (Keyboard.Pressed(SDLK_ESCAPE)) {
-				sound::PlayChunk(-1, Media.menuenter, 0);
-				return;
-			}
-
-
-		} // if
-
-		if (!drawn) {
-			drawn=true;
-
-			Graphics.clear();
-
-			drawcanvas();
-
-			// volume displays
-			char str[20];
-			if (Config.musicvol == 10) sprintf (str, "MUSICVOL 10");
-			else sprintf (str, "MUSICVOL %d ", Config.musicvol);
-			item[1].settext(str);
-			if (Config.soundvol == 10) sprintf (str, "SOUNDVOL 10");
-			else sprintf (str, "SOUNDVOL %d ", Config.soundvol);
-			item[2].settext(str);
-
-			float y = Window.height/2.0-40;
-			for (int i=0; i<items; i++) {
-				item[i].display(y);
-				y+=45;
-			}
-
-			glFinish();
-			SDL_GL_SwapBuffers();
-		} else SDL_Delay(1);
-
+private:
+	void quit(bool escquits) {
+#ifndef __EMSCRIPTEN__
+		openscreen(new question("*QUIT?", true, escquits, [this](int yes) { closed = yes; }, 40));
+#endif
 	}
+	void escaped() { quit(true); }
+
+	void chosen(int i) {
+		switch (i) {
+			case 0:
+				if (Players.current()) openscreen(new playgame);
+				else openscreen(new selectplayer([] { openscreen(new playgame); }));
+			break;
+			case 1:
+				openscreen(new selectplayer(nullptr));
+			break;
+			case 2:
+				openscreen(new recordlist);
+			break;
+			case 3:
+				openscreen(new allhigh);
+			break;
+			case 4:
+				openscreen(new options);
+			break;
+			case 5:
+				quit(false);
+			break;
+		}
+	}
+};
+
+screen *newmainmenu() {
+	return new mainmenu;
 }

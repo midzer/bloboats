@@ -39,10 +39,10 @@ int tux_tx[4][3]={ {0,1,4},{0,1,3},{1,2,3},{2,3,5} };
 int tux_w[4][3]={ {0,1,4},{0,1,3},{1,2,3},{2,3,5} };
 
 
-tux::tux(double cx, double cy, double angle, double scale, char *tex) : model(1500),
+tux::tux(double cx, double cy, double angle, double scale, const char *tex) : model(1500),
 a_bend(0), a_stretch(0), a_strive(0), striven(false) { // hardness
 	if (!loadmodel( "models/tux.mdl" , cx, cy, angle, scale, hardness, -40.0) ) {
-		fprintf (stderr, "Couldn't interpret \"%s\"! Critical!\n", Path->data("models/tux.mdl") );
+		fprintf (stderr, "Couldn't interpret \"%s\"! Critical!\n", Path->data("models/tux.mdl").c_str() );
 		exit(1);
 	}
 
@@ -52,10 +52,10 @@ a_bend(0), a_stretch(0), a_strive(0), striven(false) { // hardness
 	maxhardness=800;
 
 	t = new model_tex[4];
-	texID = Graphics.maketexture( Path->data(tex) );
+	texID = Graphics.texture( Path->data(tex) );
 
 	for (int i=0; i<4; i++) {
-		t[i] = model_tex(texID, tux_tc[tux_tx[i][0]]/512.0, tux_tc[tux_tx[i][1]]/512.0,
+		t[i] = model_tex(tux_tc[tux_tx[i][0]]/512.0, tux_tc[tux_tx[i][1]]/512.0,
 					tux_tc[tux_tx[i][2]]/512.0, &p[tux_tx[i][0]], &p[tux_tx[i][1]], &p[tux_tx[i][2]] );
 	}
 
@@ -77,10 +77,6 @@ a_bend(0), a_stretch(0), a_strive(0), striven(false) { // hardness
 
 }
 
-
-tux::~tux() {
-	Graphics.deletetexture(texID);
-}
 
 void tux::bendleft(double dt) {
 }
@@ -143,11 +139,13 @@ float tux::getwaterdamage() {
 }
 
 void tux::updatewalls() {
-	if (alive >= 300) {
+	wallsold=true;
+}
+
+void tux::buildwalls() {
 		for (int i=0; i<4; i++) {
-			walls[i] = wall( 0, p[tux_w[i][0]].p, p[tux_w[i][1]].p, p[tux_w[i][2]].p );
+			walls[i] = wall( p[tux_w[i][0]].p, p[tux_w[i][1]].p, p[tux_w[i][2]].p );
 		}
-	}
 }
 
 
@@ -155,6 +153,11 @@ bool tux::checkwalls(vec mp) {
 	// checks if mp is inside at least one of the walls
 //	return true;
 	if (midpoint().y >= 100.0 || collided) return false; // bah, useless that high :)
+
+	if (wallsold) {
+		buildwalls();
+		wallsold=false;
+	}
 
 	for (int i=0; i<4; i++) {
 
@@ -205,28 +208,6 @@ void tux::springs_act(double dt) {
 }
 
 void tux::particles_act(double dt, wall *walls, int numwalls, double t) {
-	if (alive) {
-		// copy meaningful walls to another array and check only them.
-
-		wall **checktable = new wall*[numwalls];
-		int nearbywalls = 0;
-	
-		// make optimization table
-		for (int i=0; i<numwalls; i++) {
-			float r = walls[i].r+radius;
-			if ( (walls[i].mp - midpoint()).abs2() <= r*r+1.0 ) {
-				checktable[nearbywalls++] = &walls[i];
-			}
-		}
-
-		// particles act
-		for (int j=0; j<numparticles; j++) {
-			p[j].act(dt, checktable, nearbywalls);
-		}
-
-		delete[] checktable;
-
-	}
-
+	if (alive) model::particles_act(dt, walls, numwalls, t);
 }
 

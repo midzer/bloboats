@@ -17,32 +17,31 @@
     51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
 */
 
-#ifndef _ELEMENT_H_
-#define _ELEMENT_H_
+#ifndef _SCREEN_H_
+#define _SCREEN_H_
 
-#include "SDL.h"
-#include "compat.h"
+// Something that fills the window: a menu or a race. Screens lie on a stack and
+// only the top one runs.
 
-class element {
+class screen {
 public:
-	element();
+	virtual ~screen() {}
 
-	// getting controls:
+	virtual int interval() { return 10; } // ms between two calls of tick()
+	virtual void tick() = 0;
+	virtual void draw() = 0;
 
-	element* add(Uint8 newc);
-	element* get(Uint8 *c);
+	virtual void shown() {} // on top, for the first time or again
 
-	// file saving and loading:
+	virtual void hidden() {} // the window can't be seen any more
 
-	void set(Uint16 p);
-	void save(FILE *fp);
+	// Which keys to show on a touch screen: see web/touch.js.
+	virtual const char *touchkeys() { return "menu"; }
 
-
-	Uint8 controls;
-	Uint16 duration;
-
-	element *next;
+	bool closed = false; // set to leave the screen
 };
 
+void openscreen(screen *s); // takes it over; it becomes active after tick()
+void savesettings(); // and players
 
 #endif

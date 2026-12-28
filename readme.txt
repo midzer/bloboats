@@ -1,9 +1,9 @@
-Bloboats 1.0.2 by Markus "MakeGho" Kettunen <makegho@blobtrox.net>, http://bloboats.blobtrox.net/
+Bloboats 1.1.0 by Markus "MakeGho" Kettunen <makegho@blobtrox.net>, http://bloboats.blobtrox.net/
 
 1. Babble babble
 2. Installation and configuring
   2.1. Unix-like systems
-  2.2. Windows
+  2.2. Web browsers
   2.3. Configuration files
 3. Credits
 4. Controls & stuff
@@ -38,32 +38,43 @@ The game was ranked 4th out of 14 competitors.
 
 2.1. Unix-like systems
 
-- Install SDL (http://www.libsdl.org, dev and runtime)
-- Install SDL_image (http://www.libsdl.org/projects/SDL_image, dev and runtime)
-- Install SDL_mixer (http://www.libsdl.org/projects/SDL_mixer, dev and runtime)
-- Install libvorbis
+Needed are CMake, a C++11 compiler, SDL2 (http://www.libsdl.org, with its development
+files) and OpenGL 2.1. On Debian: apt install cmake g++ libsdl2-dev libgl-dev
 
-It is possible to install without sounds (SDL_mixer) by setting SOUND = 0 in the Makefile
-and deleting all -lSDL_mixer entries.
+  cmake -B build
+  cmake --build build
+  build/bloboats
 
-Installation steps:
+To install it, use 'cmake --install build' with root privileges, or choose a place
+of your own with 'cmake -B build -DCMAKE_INSTALL_PREFIX=...' before building.
 
-1. Open Makefile in a text editor
-2. Read the help lines and apply the needed changes
-3. Compile by typing 'make', or if that doesn't work, try 'gmake'. Make sure you have
-writing permissions to the installation directory (you may specify it in the Makefile).
-Also make sure you have SDL-dev, SDL_image-dev, SDL_net-dev and SDL_mixer-dev.
-4. Remember to do 'make install'. If you don't have root privileges, consult Makefile
+Options for the first command:
+
+-DBLOBOATS_GLES2=ON : Uses OpenGL ES 2.0 instead of OpenGL 2.1, like the web version
+-DBLOBOATS_SANITIZE=ON : Finds memory errors and the like, but is slower
+
+'ctest' in the build directory checks that the physics are still the same as in version
+1.0.2, to the last bit. This is what recordings and ghosts depend on.
 
 
-2.2. Windows
-- Run the installer
+2.2. Web browsers
+
+With Emscripten (https://emscripten.org) activated:
+
+  emcmake cmake -B build-web
+  cmake --build build-web
+
+Then put the content of build-web/web on a web server. To try it on your computer:
+
+  python3 -m http.server -d build-web/web
+
+It needs WebGL. Touch screens get keys on the screen. Players, times, settings, ghosts and
+recordings are kept in the localStorage of the browser, in entries starting with 'bloboats/'.
 
 
 2.3. Configuration files
 
-- Private directory (in Unix-like systems, specified in the Makefile, in Windows usually 'private')
-contains directories 'ghost' and 'records'. Ghost directory contains the best run for each level
+- The private directory (.bloboats in your home directory) contains directories 'ghost' and 'records'. Ghost directory contains the best run for each level
 and 'records' directory contains all the recordings you've created with the game or copied there
 for watching purposes.
 
@@ -74,8 +85,7 @@ re-created, without information about the players.
 - levels.dat contains the best times of all players listed in Select player menu. Deleting forces
 highscore reset.
 
-- config.dat has some information about the settings selected in options menu. Change the order of
-these or remove a line and you may lose them all. This file is not meant to be edited, but will
+- config.dat has some information about the settings selected in options menu. This file is not meant to be edited, but will
 be automatically recreated with default settings if deleted.
 
 
@@ -133,7 +143,11 @@ Default keys:
 Left and right arrow keys rotate the ship. (Counter-clockwise, clockwise)
 Up key thrusts, down key reverses
 C jumps (the higher the bigger part of the ship is in the water)
+Space turns the ship around
 R and F zoom
+P pauses
+
+Esc leaves the race. Alt+Enter toggles fullscreen mode.
 
 Note that these may be changed from the controls menu.
 
@@ -150,17 +164,14 @@ These are the flags for running bloboats from command line
 --nolimit : Disables some limitations; used for checking validity of a record.
 --help : displays help about the command line flags
 
-Notice: in Windows the output goes to stdout.txt in the installation directory
-
 
 4.4. Recordings
 
 It is possible to open recordings straight with bloboats by selecting "open with"
 from whatever you might be using. (bloboats <filename> in the correct directory in command line)
 
-To distribute a recording, copy it from private/records/ and if you wish to play
-a recording given to you, put it into private/records/. Replace private with whatever
-privatedir is set to in file bloboats.dirs or in Unix-like systems, /etc/bloboats.dirs
+To distribute a recording, copy it from .bloboats/records/ in your home directory, and if
+you wish to play a recording given to you, put it there.
 
 Note that in order to be shown in the view records menu correctly, the name of the
 recording must be written in capital letters (except for the .brc, (bloboats recording) extension)
@@ -183,7 +194,7 @@ is overclocked, but in any case, this should be extremely rare.
 You can submit your best times to the public scoreboard at http://bloboats.blobtrox.net/
 by pressing the "Add a record!" link in the main page.
 
-Tip: private/ghost directory has your best recordings for all the levels.
+Tip: .bloboats/ghost directory has your best recordings for all the levels.
 
 
 4.7. Secrets?

@@ -29,8 +29,7 @@
 
 class boulder : public model {
 public:
-	boulder(double cx, double cy, double angle, double scale, char *tex);
-	~boulder();
+	boulder(double cx, double cy, double angle, double scale, const char *tex);
 
 	void bendleft(double dt);
 	void bendright(double dt);
@@ -49,6 +48,7 @@ public:
 	float getwaterdamage();
 
 	void updatewalls();
+	void buildwalls();
 	bool checkwalls(vec mp);
 
 	void display();
@@ -67,6 +67,7 @@ public:
 	int alive;
 
 	wall walls[5];
+	bool wallsold = true; // the model has moved since buildwalls()
 
 	bool collided;
 

@@ -36,8 +36,7 @@
 
 class invader : public model {
 public:
-	invader(double cx, double cy, double angle, double scale, char *tex);
-	~invader();
+	invader(double cx, double cy, double angle, double scale, const char *tex);
 
 	void bendleft(double dt);
 	void bendright(double dt);
@@ -53,6 +52,7 @@ public:
 	float getwaterdamage();
 
 	void updatewalls();
+	void buildwalls();
 	bool checkwalls(vec mp);
 
 	void display();
@@ -65,6 +65,7 @@ public:
 	bool striven;
 
 	wall walls[15];
+	bool wallsold = true; // the model has moved since buildwalls()
 
 	double minx, maxx;
 

@@ -37,10 +37,10 @@ int invader_tx[6][3]={{0,1,7},{0,2,3},{0,3,4},{4,5,6},{4,6,0},{0,6,7}};
 
 int invader_w[6][3]={{0,1,7},{0,2,3},{0,3,4},{4,5,6},{4,6,0},{0,6,7}};
 
-invader::invader(double cx, double cy, double minx, double maxx, char *tex) : model(1500),
+invader::invader(double cx, double cy, double minx, double maxx, const char *tex) : model(1500),
 a_bend(0), a_stretch(0), a_strive(0), striven(false), minx(minx), maxx(maxx) { // hardness
 	if (!loadmodel( "models/invader.mdl" , cx, cy, 0.0, 0.6, hardness, -40.0) ) {
-		fprintf (stderr, "Couldn't interpret \"%s\"! Critical!\n", Path->data("models/invader.mdl") );
+		fprintf (stderr, "Couldn't interpret \"%s\"! Critical!\n", Path->data("models/invader.mdl").c_str() );
 		exit(1);
 	}
 
@@ -54,10 +54,10 @@ a_bend(0), a_stretch(0), a_strive(0), striven(false), minx(minx), maxx(maxx) { /
 	dir = 1;
 
 	t = new model_tex[6];
-	texID = Graphics.maketexture( Path->data(tex) );
+	texID = Graphics.texture( Path->data(tex) );
 
 	for (int i=0; i<6; i++) {
-		t[i] = model_tex(texID, invader_tc[invader_tx[i][0]]/512.0, invader_tc[invader_tx[i][1]]/512.0,
+		t[i] = model_tex(invader_tc[invader_tx[i][0]]/512.0, invader_tc[invader_tx[i][1]]/512.0,
 					invader_tc[invader_tx[i][2]]/512.0, &p[invader_tx[i][0]], &p[invader_tx[i][1]], &p[invader_tx[i][2]] );
 	}
 
@@ -76,11 +76,6 @@ a_bend(0), a_stretch(0), a_strive(0), striven(false), minx(minx), maxx(maxx) { /
 	radius = 4.5;
 
 }
-
-invader::~invader() {
-	Graphics.deletetexture(texID);
-}
-
 
 void invader::bendleft(double dt) {
 }
@@ -143,14 +138,23 @@ float invader::getwaterdamage() {
 }
 
 void invader::updatewalls() {
+	wallsold=true;
+}
+
+void invader::buildwalls() {
 	for (int i=0; i<6; i++) {
-		walls[i] = wall( 0, p[invader_w[i][0]].p, p[invader_w[i][1]].p, p[invader_w[i][2]].p );
+		walls[i] = wall( p[invader_w[i][0]].p, p[invader_w[i][1]].p, p[invader_w[i][2]].p );
 	}
 }
 
 
 bool invader::checkwalls(vec mp) {
 	// checks if mp is inside at least one of the walls
+
+	if (wallsold) {
+		buildwalls();
+		wallsold=false;
+	}
 
 	for (int i=0; i<6; i++) {
 

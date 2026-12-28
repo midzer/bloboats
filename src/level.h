@@ -20,46 +20,28 @@
 #ifndef _LEVEL_H_
 #define _LEVEL_H_
 
-#include "SDL.h"
-#include "SDL_opengl.h"
-
-#include <math.h>
-#include <assert.h>
-
-#include "graphics.h"
-#include "window.h"
-#include "config.h"
-
+#include "gl.h"
 #include "vec.h"
 #include "wall.h"
 
-
 class level {
 public:
-	level(char *filename, double cx, double cy, double angle, double scale, char *tex);
-	level(FILE *fp, char *tex);
-	level();
+	level(const char *filename, double cx, double cy, double angle, double scale, const char *tex);
 	~level();
-
-	bool loadlevel(char *filename, double cx, double cy, double angle, double scale, char *tex);
-	bool loadlevel(FILE *fp, char *tex);
-
-	void savelevel(FILE *fp);
 
 	void display();
 
 	wall *w;
 	int numwalls;
 
-	int waterheight;
-
-	GLuint texID;
+	GLuint texID; // belongs to Graphics
 
 private:
-	void corrupt(char *filename);
+	level(const level&);
+	level &operator=(const level&);
 
-	int numvertices;
-
+	bool loadlevel(const char *filename, double cx, double cy, double angle, double scale);
+	void displaywater();
 };
 
 #endif
